@@ -33,23 +33,26 @@ export const RegionalImpactTable: React.FC<RegionalImpactTableProps> = ({
 
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">
+          <caption className="visually-hidden">
+            Regional monsoon stress and impact indicators across six Indian sub-regions
+          </caption>
           <thead>
             <tr className="border-b border-slate-800 text-[11px] text-slate-400">
-              <th className="py-2 pr-3">Region</th>
-              <th className="py-2 px-2 text-right">Cells</th>
-              <th className="py-2 px-3 text-right">Norm Rain (mm/d)</th>
+              <th scope="col" className="py-2 pr-3">Region</th>
+              <th scope="col" className="py-2 px-2 text-right">Cells</th>
+              <th scope="col" className="py-2 px-3 text-right">Prime Rain (mm/d)</th>
               {hasPerturbation && (
                 <>
-                  <th className="py-2 px-3 text-right">Scen Rain</th>
-                  <th className="py-2 px-3 text-right">Δ Rain</th>
-                  <th className="py-2 px-3 text-right">Δ T2m (K)</th>
-                  <th className="py-2 px-3 text-right">Δ Wind (m/s)</th>
+                  <th scope="col" className="py-2 px-3 text-right">Multiverse Rain (mm/d)</th>
+                  <th scope="col" className="py-2 px-3 text-right">Δ Rain (mm/d)</th>
+                  <th scope="col" className="py-2 px-3 text-right">Δ T2m (°C)</th>
+                  <th scope="col" className="py-2 px-3 text-right">Δ Wind (m/s)</th>
                 </>
               )}
-              <th className="py-2 px-3 text-right">Heavy Exposure (&gt;=10mm)</th>
-              <th className="py-2 px-3 text-right">Persistent Rain Streak (d)</th>
-              <th className="py-2 px-3 text-right">Heat-Stress Proxy (°C)*</th>
-              <th className="py-2 pl-3 text-right">Strong Wind (&gt;=10 m/s)</th>
+              <th scope="col" className="py-2 px-3 text-right">Heavy Exposure (&gt;=10mm)</th>
+              <th scope="col" className="py-2 px-3 text-right">Persistent Rain Streak (d)</th>
+              <th scope="col" className="py-2 px-3 text-right">Heat-Stress Proxy (°C)*</th>
+              <th scope="col" className="py-2 pl-3 text-right">Strong Wind (&gt;=10 m/s)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/60">

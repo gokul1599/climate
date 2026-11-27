@@ -108,17 +108,18 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
+            <caption className="visually-hidden">Saved simulation runs persisted in Neon PostgreSQL</caption>
             <thead>
               <tr className="border-b border-slate-800 text-[11px] text-slate-400">
-                <th className="py-2 pr-2">Cmp</th>
-                <th className="py-2 px-2">ID</th>
-                <th className="py-2 px-2">Name</th>
-                <th className="py-2 px-2">Scenario</th>
-                <th className="py-2 px-2">Window</th>
-                <th className="py-2 px-2 text-right">Inf (ms)</th>
-                <th className="py-2 px-2 text-right">Peak |Δ Rain|</th>
-                <th className="py-2 px-2">Created</th>
-                <th className="py-2 pl-2 text-right">Actions</th>
+                <th scope="col" className="py-2 pr-2">Cmp</th>
+                <th scope="col" className="py-2 px-2">ID</th>
+                <th scope="col" className="py-2 px-2">Name</th>
+                <th scope="col" className="py-2 px-2">Scenario</th>
+                <th scope="col" className="py-2 px-2">Window</th>
+                <th scope="col" className="py-2 px-2 text-right">Inf (ms)</th>
+                <th scope="col" className="py-2 px-2 text-right">Peak |Δ Rain|</th>
+                <th scope="col" className="py-2 px-2">Created</th>
+                <th scope="col" className="py-2 pl-2 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">

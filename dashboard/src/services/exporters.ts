@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
-import { LAT, LON, VARIABLES } from './api';
-import { RegionalIndicator, SavedSimulationRun, ScenarioMeta, VariableMeta } from '../types/climate';
+import { LAT, LON } from './api';
+import { kelvinToCelsius, pascalToHpa, windSpeedMs } from '../utils/climateDisplay';
+import { DisplayLayerMeta, RegionalIndicator, SavedSimulationRun, ScenarioMeta } from '../types/climate';
 
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -19,21 +20,29 @@ export function exportForecastCsv(
   scenarioKey: string,
   allDays = false,
 ): void {
-  const header = 'day,lat,lon,t2m_K,tp_mm_day,u10_ms,v10_ms,msl_Pa,tcwv_kg_m2';
+  const header = 'day,lat,lon,t2m_C,tp_mm_day,wind_speed_ms,u10_ms,v10_ms,msl_hPa,tcwv_kg_m2';
   const lines = [header];
   const dayList = allDays
     ? Array.from({ length: rollout.length }, (_, k) => k)
-    : [dayIdx];
+    : [Math.max(0, Math.min(dayIdx, rollout.length - 1))];
 
   for (const d of dayList) {
     for (let i = 0; i < 32; i++) {
       for (let j = 0; j < 36; j++) {
-        const vals = VARIABLES.map((v) => rollout[d][v.index][i][j].toFixed(4));
-        lines.push(`${d + 1},${LAT[i].toFixed(1)},${LON[j].toFixed(1)},${vals.join(',')}`);
+        const t2mC = kelvinToCelsius(rollout[d][0][i][j]).toFixed(3);
+        const tp = rollout[d][1][i][j].toFixed(4);
+        const u10 = rollout[d][2][i][j];
+        const v10 = rollout[d][3][i][j];
+        const wsp = windSpeedMs(u10, v10).toFixed(4);
+        const mslHpa = pascalToHpa(rollout[d][4][i][j]).toFixed(3);
+        const tcwv = rollout[d][5][i][j].toFixed(4);
+        lines.push(
+          `${d + 1},${LAT[i].toFixed(1)},${LON[j].toFixed(1)},${t2mC},${tp},${wsp},${u10.toFixed(4)},${v10.toFixed(4)},${mslHpa},${tcwv}`,
+        );
       }
     }
   }
-  const suffix = allDays ? '10day' : `day${dayIdx + 1}`;
+  const suffix = allDays ? '10day' : `day${Math.max(0, dayIdx) + 1}`;
   triggerDownload(
     new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' }),
     `monsoonverse_${scenarioKey}_${suffix}.csv`,
@@ -52,7 +61,7 @@ export function exportRegionalIndicatorsCsv(
   scenarioKey: string,
 ): void {
   const header =
-    'region,grid_cells,normal_tp_mm_d,scenario_tp_mm_d,delta_tp_mm_d,normal_heavy_cells,scenario_heavy_cells,delta_t2m_K,delta_tcwv_kg_m2,delta_wind_ms';
+    'region,grid_cells,prime_tp_mm_d,multiverse_tp_mm_d,delta_tp_mm_d,prime_heavy_cells,multiverse_heavy_cells,delta_t2m_C,delta_tcwv_kg_m2,delta_wind_ms';
   const rows = indicators.map((r) =>
     [
       `"${r.region}"`,
@@ -127,8 +136,9 @@ export async function exportChartPng(container: HTMLElement | null, filename: st
 export function exportSimulationPdfReport(params: {
   windowLabel: string;
   scenario: ScenarioMeta;
-  variable: VariableMeta;
+  layer: DisplayLayerMeta;
   dayIdx: number;
+  modelName?: string | null;
   inferenceMs: number | null;
   indicators: RegionalIndicator[];
   hasPerturbation: boolean;
@@ -140,7 +150,11 @@ export function exportSimulationPdfReport(params: {
 
   doc.setFontSize(9.5);
   doc.setTextColor(71, 85, 105);
-  doc.text(`Generated: ${new Date().toISOString()} | Model: MonsoonVerse-ClimResCNN (ERA5 2005-2021, 32x36)`, 15, 24);
+  doc.text(
+    `Generated: ${new Date().toISOString()} | Model: ${params.modelName || 'Active Model Unavailable'} (ERA5 2005-2021, 32x36)`,
+    15,
+    24,
+  );
 
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(11);
@@ -150,8 +164,9 @@ export function exportSimulationPdfReport(params: {
   doc.text(`Scenario: ${params.scenario.label} (${params.scenario.badge})`, 15, 46.5);
   const cleanDesc = params.scenario.description.replace(/\u2212/g, '-').replace(/\u00b0/g, ' deg ');
   doc.text(`Perturbation: ${cleanDesc}`, 15, 52, { maxWidth: 180 });
+  const asciiUnit = params.layer.unit.replace(/\u00b0/g, 'deg ').replace(/\u00b2/g, '2');
   doc.text(
-    `Selected Focus: Day ${params.dayIdx + 1}/10 | ${params.variable.label} (${params.variable.unit}) | CPU Inference: ${
+    `Selected Focus: Day ${params.dayIdx + 1}/10 | ${params.layer.label} (${asciiUnit}) | CPU Inference: ${
       params.inferenceMs !== null ? `${params.inferenceMs.toFixed(1)} ms` : 'N/A'
     }`,
     15,
@@ -163,10 +178,10 @@ export function exportSimulationPdfReport(params: {
   let y = 82;
   doc.setFontSize(8.5);
   doc.text('Region', 15, y);
-  doc.text('Norm Rain', 75, y);
-  doc.text('Scen Rain', 98, y);
+  doc.text('Prime Rain', 75, y);
+  doc.text('Multiverse', 98, y);
   doc.text('Delta Rain', 120, y);
-  doc.text('Delta T2m(K)', 144, y);
+  doc.text('Delta T2m(C)', 144, y);
   doc.text('Heavy Cells', 172, y);
   y += 5;
 

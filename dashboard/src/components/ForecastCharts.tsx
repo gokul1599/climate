@@ -13,12 +13,12 @@ import {
   YAxis,
 } from 'recharts';
 import { computeDomainDaySeries, computeRegionalTimeSeries, REGIONS } from '../services/api';
-import { GridCellSelection, VariableMeta } from '../types/climate';
+import { DisplayLayerMeta, GridCellSelection } from '../types/climate';
 
 interface ForecastChartsProps {
   normalRollout: number[][][][];
   perturbedRollout: number[][][][] | null;
-  variable: VariableMeta;
+  layer: DisplayLayerMeta;
   selectedRegionName: string;
   selectedCell: GridCellSelection | null;
   onClearCell?: () => void;
@@ -28,18 +28,19 @@ interface ForecastChartsProps {
 export const ForecastCharts: React.FC<ForecastChartsProps> = ({
   normalRollout,
   perturbedRollout,
-  variable,
+  layer,
   selectedRegionName,
   selectedCell,
   onClearCell,
   chartRef,
 }) => {
-  const domainSeries = computeDomainDaySeries(normalRollout, perturbedRollout, variable.index);
+  const domainSeries = computeDomainDaySeries(normalRollout, perturbedRollout, layer.key);
+  const windSeries = computeDomainDaySeries(normalRollout, perturbedRollout, 'wind');
   const regionObj = REGIONS.find((r) => r.name === selectedRegionName) ?? REGIONS[0];
   const localSeries = computeRegionalTimeSeries(
     normalRollout,
     perturbedRollout,
-    variable.index,
+    layer.key,
     regionObj.box,
     selectedCell,
   );
@@ -54,10 +55,10 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
       {/* Chart 1: Domain Mean + Min/Max Envelope */}
       <div className="rounded-xl border border-slate-800/90 bg-navy-900/80 p-4">
         <h3 className="mb-1 text-xs font-semibold text-slate-100 sm:text-sm">
-          Domain Mean &amp; Spread — {variable.label} ({variable.unit})
+          Domain Mean &amp; Spread — {layer.label} ({layer.unit})
         </h3>
         <p className="mb-3 text-[11px] text-slate-400">
-          32×36 domain mean alongside spatial min/max envelope across Days 1–10.
+          32×36 India domain mean alongside spatial min/max envelope across Days 1–{normalRollout.length} ({layer.unit}).
         </p>
         <div className="h-56 w-full">
           <ResponsiveContainer width="100%" height="100%">
@@ -72,7 +73,7 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
               <Area
                 type="monotone"
                 dataKey="range"
-                name="Normal Min–Max"
+                name={`Prime Min–Max (${layer.unit})`}
                 fill="#0ea5e9"
                 fillOpacity={0.14}
                 stroke="none"
@@ -80,7 +81,7 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
               <Line
                 type="monotone"
                 dataKey="normalMean"
-                name="Normal Mean"
+                name={`Prime Mean (${layer.unit})`}
                 stroke="#38bdf8"
                 strokeWidth={2}
                 dot={{ r: 3 }}
@@ -89,7 +90,7 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
                 <Line
                   type="monotone"
                   dataKey="perturbedMean"
-                  name="Perturbed Mean"
+                  name={`Multiverse Mean (${layer.unit})`}
                   stroke="#f59e0b"
                   strokeWidth={2}
                   dot={{ r: 3 }}
@@ -106,7 +107,7 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
           Precipitation Intensity — Peak &amp; Mean (mm/day)
         </h3>
         <p className="mb-3 text-[11px] text-slate-400">
-          Daily grid maximum and domain average precipitation evolution.
+          Daily grid maximum and domain average precipitation rate evolution.
         </p>
         <div className="h-56 w-full">
           <ResponsiveContainer width="100%" height="100%">
@@ -121,7 +122,7 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
               <Line
                 type="monotone"
                 dataKey="normalPeakRain"
-                name="Normal Peak Rain"
+                name="Prime Peak Rain (mm/d)"
                 stroke="#22d3ee"
                 strokeWidth={2}
                 dot={{ r: 3 }}
@@ -130,7 +131,7 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
                 <Line
                   type="monotone"
                   dataKey="perturbedPeakRain"
-                  name="Perturbed Peak Rain"
+                  name="Multiverse Peak Rain (mm/d)"
                   stroke="#fb7185"
                   strokeWidth={2}
                   dot={{ r: 3 }}
@@ -139,7 +140,7 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
               <Line
                 type="monotone"
                 dataKey="normalMeanRain"
-                name="Normal Mean Rain"
+                name="Prime Mean Rain (mm/d)"
                 stroke="#10b981"
                 strokeWidth={1.5}
                 strokeDasharray="4 2"
@@ -154,8 +155,8 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
         <div className="mb-1 flex items-center justify-between gap-2">
           <h3 className="text-xs font-semibold text-slate-100 sm:text-sm">
             {selectedCell
-              ? `Grid Cell (${selectedCell.lat.toFixed(1)}°N, ${selectedCell.lon.toFixed(1)}°E) — ${variable.shortLabel}`
-              : `Regional Mean (${regionObj.name}) — ${variable.shortLabel}`}
+              ? `Grid Cell (${selectedCell.lat.toFixed(1)}°N, ${selectedCell.lon.toFixed(1)}°E) — ${layer.shortLabel} (${layer.unit})`
+              : `Regional Mean (${regionObj.name}) — ${layer.shortLabel} (${layer.unit})`}
           </h3>
           {selectedCell && onClearCell && (
             <button
@@ -169,8 +170,8 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
         </div>
         <p className="mb-3 text-[11px] text-slate-400">
           {selectedCell
-            ? 'Time series at the clicked 1°×1° grid cell.'
-            : 'Click any cell on the Forecast Map to inspect its individual time series.'}
+            ? 'Time series at the selected 1°×1° grid cell.'
+            : 'Click any cell on the Forecast Map to inspect its individual multi-day trajectory.'}
         </p>
         <div className="h-56 w-full">
           <ResponsiveContainer width="100%" height="100%">
@@ -185,7 +186,7 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
               <Line
                 type="monotone"
                 dataKey="normalValue"
-                name={`Normal (${variable.unit})`}
+                name={`Prime (${layer.unit})`}
                 stroke="#38bdf8"
                 strokeWidth={2}
                 dot={{ r: 3 }}
@@ -194,7 +195,7 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
                 <Line
                   type="monotone"
                   dataKey="perturbedValue"
-                  name={`Perturbed (${variable.unit})`}
+                  name={`Multiverse (${layer.unit})`}
                   stroke="#f59e0b"
                   strokeWidth={2}
                   dot={{ r: 3 }}
@@ -205,13 +206,17 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
         </div>
       </div>
 
-      {/* Chart 4: Anomaly Evolution (Perturbed - Normal) */}
+      {/* Chart 4: Wind Speed Evolution (m/s) + Anomaly */}
       <div className="rounded-xl border border-slate-800/90 bg-navy-900/80 p-4">
         <h3 className="mb-1 text-xs font-semibold text-slate-100 sm:text-sm">
-          Scenario Anomaly Evolution (Perturbed − Normal)
+          {perturbedRollout
+            ? `Scenario Anomaly Evolution (Multiverse − Prime, ${layer.unit})`
+            : '10m Wind Speed Evolution — Mean & Domain Max (m/s)'}
         </h3>
         <p className="mb-3 text-[11px] text-slate-400">
-          Domain-wide &amp; local {variable.shortLabel} response trajectory ({variable.unit}).
+          {perturbedRollout
+            ? `Domain-wide & local ${layer.shortLabel} response trajectory (${layer.unit}).`
+            : 'Combined surface wind magnitude sqrt(u10² + v10²) across forecast horizon.'}
         </p>
         <div className="h-56 w-full">
           {perturbedRollout ? (
@@ -234,7 +239,7 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
                 <Line
                   type="monotone"
                   dataKey="domainAnomaly"
-                  name="Domain Anomaly"
+                  name={`Domain Δ (${layer.unit})`}
                   stroke="#a78bfa"
                   strokeWidth={2}
                   dot={{ r: 3 }}
@@ -242,7 +247,7 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
                 <Line
                   type="monotone"
                   dataKey="localAnomaly"
-                  name={selectedCell ? 'Cell Anomaly' : `${regionObj.name} Anomaly`}
+                  name={`${selectedCell ? 'Cell' : regionObj.name} Δ (${layer.unit})`}
                   stroke="#fb7185"
                   strokeWidth={2}
                   dot={{ r: 3 }}
@@ -250,12 +255,85 @@ export const ForecastCharts: React.FC<ForecastChartsProps> = ({
               </LineChart>
             </ResponsiveContainer>
           ) : (
-            <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-slate-800 text-xs text-slate-500">
-              Select a perturbation scenario (e.g., Warm Bay of Bengal) to view anomaly evolution.
-            </div>
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={windSeries}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                <XAxis dataKey="label" stroke="#94a3b8" fontSize={11} />
+                <YAxis stroke="#94a3b8" fontSize={11} domain={['auto', 'auto']} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 11 }}
+                />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Line
+                  type="monotone"
+                  dataKey="normalMean"
+                  name="Domain Mean Wind (m/s)"
+                  stroke="#2dd4bf"
+                  strokeWidth={2}
+                  dot={{ r: 3 }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="normalMax"
+                  name="Domain Peak Wind (m/s)"
+                  stroke="#f59e0b"
+                  strokeWidth={1.8}
+                  strokeDasharray="4 2"
+                />
+              </LineChart>
+            </ResponsiveContainer>
           )}
         </div>
       </div>
+
+      {/* Chart 5: Combined Wind Speed Evolution (always available during Perturbed comparison too) */}
+      {perturbedRollout && (
+        <div className="rounded-xl border border-slate-800/90 bg-navy-900/80 p-4 lg:col-span-2">
+          <h3 className="mb-1 text-xs font-semibold text-slate-100 sm:text-sm">
+            10m Wind Speed Evolution — Prime vs Multiverse (m/s)
+          </h3>
+          <p className="mb-3 text-[11px] text-slate-400">
+            Combined 10m wind speed sqrt(u10² + v10²) domain mean across forecast days.
+          </p>
+          <div className="h-52 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={windSeries}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                <XAxis dataKey="label" stroke="#94a3b8" fontSize={11} />
+                <YAxis stroke="#94a3b8" fontSize={11} domain={['auto', 'auto']} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 11 }}
+                />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Line
+                  type="monotone"
+                  dataKey="normalMean"
+                  name="Prime Mean Wind (m/s)"
+                  stroke="#38bdf8"
+                  strokeWidth={2}
+                  dot={{ r: 3 }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="perturbedMean"
+                  name="Multiverse Mean Wind (m/s)"
+                  stroke="#f59e0b"
+                  strokeWidth={2}
+                  dot={{ r: 3 }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="normalMax"
+                  name="Prime Peak Wind (m/s)"
+                  stroke="#2dd4bf"
+                  strokeWidth={1.5}
+                  strokeDasharray="4 2"
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

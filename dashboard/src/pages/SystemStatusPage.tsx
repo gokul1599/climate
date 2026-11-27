@@ -113,9 +113,9 @@ export const SystemStatusPage: React.FC<SystemStatusPageProps> = ({
             />
           </div>
           <p className="text-[11px] text-slate-400">
-            {systemStatus?.model_name ?? 'MonsoonVerse-ClimResCNN'} (
-            {systemStatus?.active_variant ?? 'incumbent'}) ·{' '}
-            {systemStatus?.climatology_loaded ? 'Climatology loaded' : 'No clim conditioning'}
+            {systemStatus?.model_name ?? 'Active model unavailable'} (
+            {systemStatus?.active_variant ?? 'unknown'}) ·{' '}
+            {systemStatus?.climatology_loaded ? 'Climatology loaded' : 'Local static+coord conditioning'}
           </p>
           {systemStatus?.architecture_summary && (
             <p className="font-mono text-[10px] text-slate-400">{systemStatus.architecture_summary}</p>

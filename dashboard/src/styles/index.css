@@ -21,6 +21,19 @@ body {
   outline-offset: 2px;
 }
 
+/* Accessible visually-hidden utility (reveals skip links on focus) */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
 /* Subtle dark scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
@@ -38,15 +51,18 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  .motion-safe-transform {
+    transition: none !important;
+    transform: none !important;
+  }
+  .animate-spin {
+    animation: none !important;
   }
 }
 
-.reduced-motion *, .reduced-motion *::before, .reduced-motion *::after {
-  animation-duration: 0.01ms !important;
-  transition-duration: 0.01ms !important;
+.reduced-motion .motion-safe-transform {
+  transition: none !important;
+}
+.reduced-motion .animate-spin {
+  animation: none !important;
 }

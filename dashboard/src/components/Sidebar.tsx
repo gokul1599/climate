@@ -41,6 +41,7 @@ interface SidebarProps {
   onToggleCollapse: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  modelName: string | null;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -50,6 +51,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
   mobileOpen,
   onCloseMobile,
+  modelName,
 }) => {
   const navContent = (
     <div className="flex h-full flex-col justify-between bg-[#070d1b] border-r border-slate-800/90">
@@ -113,7 +115,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {!collapsed && (
         <div className="border-t border-slate-800/80 p-3 text-[11px] text-slate-400">
-          <div className="font-medium text-slate-300">MonsoonVerse-ClimResCNN</div>
+          <div className="truncate font-medium text-slate-300">
+            {modelName ?? 'Active model unavailable'}
+          </div>
           <div>ERA5 2005–2021 · 32×36 (1°×1°)</div>
         </div>
       )}

@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { RotateCcw, Wind, ZoomIn, ZoomOut } from 'lucide-react';
 import { LAT, LON } from '../services/api';
-import { GridCellSelection, PaletteKind } from '../types/climate';
+import { GridCellSelection, MapViewportState, PaletteKind } from '../types/climate';
+import { WIND_DIRECTION_CONVENTION, WindVectorPoint } from '../utils/climateDisplay';
 import { MapLegend, samplePaletteColor } from './MapLegend';
 
 // Simplified India + Sri Lanka reference coastline polylines in lon/lat degrees for 1x1 deg orientation context
@@ -35,11 +36,16 @@ function toSvgPath(pts: [number, number][]): string {
 interface ForecastMapProps {
   title: string;
   subtitle?: string;
-  grid: number[][]; // [32, 36]
+  grid: number[][]; // [32, 36] in display units
   unit: string;
   digits?: number;
   palette: PaletteKind;
   diverging?: boolean;
+  scaleLabel?: string;
+  forcedScale?: { min: number; max: number } | null;
+  windVectors?: WindVectorPoint[] | null;
+  viewport?: MapViewportState;
+  onChangeViewport?: (next: MapViewportState) => void;
   scenarioBox?: [number, number, number, number];
   regionBox?: [number, number, number, number];
   selectedCell?: GridCellSelection | null;
@@ -57,6 +63,11 @@ export const ForecastMap: React.FC<ForecastMapProps> = ({
   digits = 2,
   palette,
   diverging = false,
+  scaleLabel,
+  forcedScale = null,
+  windVectors = null,
+  viewport,
+  onChangeViewport,
   scenarioBox,
   regionBox,
   selectedCell,
@@ -66,8 +77,14 @@ export const ForecastMap: React.FC<ForecastMapProps> = ({
   compact = false,
 }) => {
   const [hover, setHover] = useState<{ lat: number; lon: number; val: number } | null>(null);
-  const [zoom, setZoom] = useState<number>(1);
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [localViewport, setLocalViewport] = useState<MapViewportState>({
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+  });
+
+  const activeViewport = viewport ?? localViewport;
+  const setViewport = onChangeViewport ?? setLocalViewport;
 
   const { scaleMin, scaleMax, minVal, maxVal } = useMemo(() => {
     let mn = Infinity;
@@ -79,6 +96,14 @@ export const ForecastMap: React.FC<ForecastMapProps> = ({
         if (v > mx) mx = v;
       }
     }
+    if (forcedScale) {
+      return {
+        scaleMin: forcedScale.min,
+        scaleMax: Math.abs(forcedScale.max - forcedScale.min) < 1e-6 ? forcedScale.min + 1 : forcedScale.max,
+        minVal: mn,
+        maxVal: mx,
+      };
+    }
     let sMin = mn;
     let sMax = mx;
     if (diverging) {
@@ -89,7 +114,7 @@ export const ForecastMap: React.FC<ForecastMapProps> = ({
       sMax = sMin + 1;
     }
     return { scaleMin: sMin, scaleMax: sMax, minVal: mn, maxVal: mx };
-  }, [grid, diverging]);
+  }, [grid, diverging, forcedScale]);
 
   const rowsNorthToSouth = useMemo(() => Array.from({ length: 32 }, (_, idx) => 31 - idx), []);
   const activePalette: PaletteKind = diverging ? 'diverging' : palette;
@@ -98,92 +123,118 @@ export const ForecastMap: React.FC<ForecastMapProps> = ({
   const northPath = useMemo(() => toSvgPath(INDIA_NORTH_REF), []);
   const lankaPath = useMemo(() => toSvgPath(SRI_LANKA_REF), []);
 
+  const handleZoomIn = () => {
+    setViewport({
+      ...activeViewport,
+      zoom: Math.min(2.4, Number((activeViewport.zoom + 0.4).toFixed(1))),
+    });
+  };
+
+  const handleZoomOut = () => {
+    const nextZoom = Math.max(1, Number((activeViewport.zoom - 0.4).toFixed(1)));
+    setViewport(
+      nextZoom === 1
+        ? { zoom: 1, panX: 0, panY: 0 }
+        : { ...activeViewport, zoom: nextZoom },
+    );
+  };
+
+  const handleResetView = () => {
+    setViewport({ zoom: 1, panX: 0, panY: 0 });
+  };
+
   return (
     <div
       className="rounded-xl border border-slate-800/90 bg-navy-900/80 p-3.5"
       role="region"
       aria-label={`${title} spatial climate grid map`}
+      data-scale-min={scaleMin.toFixed(4)}
+      data-scale-max={scaleMax.toFixed(4)}
+      data-zoom={activeViewport.zoom.toFixed(1)}
     >
       <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h3 className="text-xs font-semibold text-slate-100 sm:text-sm">{title}</h3>
+        <div className="min-w-0 flex-1">
+          <h3 className={`font-semibold text-slate-100 ${compact ? 'text-xs' : 'text-xs sm:text-sm'}`}>
+            {title}
+          </h3>
           {subtitle && <p className="text-[11px] text-slate-400">{subtitle}</p>}
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="rounded bg-slate-900/90 px-2 py-0.5 font-mono text-[11px] text-cyan-300 border border-slate-800">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="rounded border border-slate-800 bg-slate-900/90 px-2 py-0.5 font-mono text-[11px] text-cyan-300">
             {hover
               ? `${hover.lat.toFixed(1)}°N, ${hover.lon.toFixed(1)}°E: ${hover.val.toFixed(digits)} ${unit}`
               : `${minVal.toFixed(digits)} .. ${maxVal.toFixed(digits)} ${unit}`}
           </span>
-          {!compact && (
-            <div className="inline-flex items-center rounded-md border border-slate-800 bg-slate-950/90 p-0.5">
+          <div className="inline-flex items-center rounded-md border border-slate-800 bg-slate-950/90 p-0.5">
+            <button
+              type="button"
+              onClick={handleZoomIn}
+              aria-label={`Zoom in ${title}`}
+              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            >
+              <ZoomIn className="h-3 w-3" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={handleZoomOut}
+              aria-label={`Zoom out ${title}`}
+              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            >
+              <ZoomOut className="h-3 w-3" aria-hidden="true" />
+            </button>
+            {activeViewport.zoom > 1 && (
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.4).toFixed(1))))}
-                aria-label="Zoom in map"
+                onClick={handleResetView}
+                aria-label={`Reset zoom ${title}`}
                 className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
-                <ZoomIn className="h-3 w-3" />
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setZoom((z) => {
-                    const next = Math.max(1, Number((z - 0.4).toFixed(1)));
-                    if (next === 1) setPan({ x: 0, y: 0 });
-                    return next;
-                  });
-                }}
-                aria-label="Zoom out map"
-                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-              >
-                <ZoomOut className="h-3 w-3" />
-              </button>
-              {zoom > 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setZoom(1);
-                    setPan({ x: 0, y: 0 });
-                  }}
-                  aria-label="Reset map zoom"
-                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
 
-      {zoom > 1 && !compact && (
-        <div className="mb-1.5 flex items-center justify-end gap-2 text-[10px] text-slate-400">
-          <span>Zoom {zoom.toFixed(1)}×</span>
+      {activeViewport.zoom > 1 && (
+        <div className="mb-1.5 flex flex-wrap items-center justify-end gap-1.5 text-[10px] text-slate-400">
+          <span>Zoom {activeViewport.zoom.toFixed(1)}×</span>
           <button
             type="button"
-            onClick={() => setPan((p) => ({ ...p, x: Math.min(80, p.x + 25) }))}
+            aria-label={`Pan left ${title}`}
+            onClick={() =>
+              setViewport({ ...activeViewport, panX: Math.min(80, activeViewport.panX + 25) })
+            }
             className="rounded border border-slate-800 px-1.5 py-0.5 hover:bg-slate-800"
           >
             ←
           </button>
           <button
             type="button"
-            onClick={() => setPan((p) => ({ ...p, x: Math.max(-80, p.x - 25) }))}
+            aria-label={`Pan right ${title}`}
+            onClick={() =>
+              setViewport({ ...activeViewport, panX: Math.max(-80, activeViewport.panX - 25) })
+            }
             className="rounded border border-slate-800 px-1.5 py-0.5 hover:bg-slate-800"
           >
             →
           </button>
           <button
             type="button"
-            onClick={() => setPan((p) => ({ ...p, y: Math.min(80, p.y + 25) }))}
+            aria-label={`Pan up ${title}`}
+            onClick={() =>
+              setViewport({ ...activeViewport, panY: Math.min(80, activeViewport.panY + 25) })
+            }
             className="rounded border border-slate-800 px-1.5 py-0.5 hover:bg-slate-800"
           >
             ↑
           </button>
           <button
             type="button"
-            onClick={() => setPan((p) => ({ ...p, y: Math.max(-80, p.y - 25) }))}
+            aria-label={`Pan down ${title}`}
+            onClick={() =>
+              setViewport({ ...activeViewport, panY: Math.max(-80, activeViewport.panY - 25) })
+            }
             className="rounded border border-slate-800 px-1.5 py-0.5 hover:bg-slate-800"
           >
             ↓
@@ -193,8 +244,10 @@ export const ForecastMap: React.FC<ForecastMapProps> = ({
 
       <div className="relative overflow-hidden rounded-lg border border-slate-800 bg-slate-950 p-1">
         <div
-          className="relative transition-transform duration-150"
-          style={{ transform: `scale(${zoom}) translate(${pan.x}px, ${pan.y}px)` }}
+          className="motion-safe-transform relative transition-transform duration-150"
+          style={{
+            transform: `scale(${activeViewport.zoom}) translate(${activeViewport.panX}px, ${activeViewport.panY}px)`,
+          }}
         >
           <div
             className="grid gap-0"
@@ -230,9 +283,9 @@ export const ForecastMap: React.FC<ForecastMapProps> = ({
                       onSelectCell?.({ latIdx: i, lonIdx: j, lat: LAT[i], lon })
                     }
                     style={{ backgroundColor: samplePaletteColor(norm, activePalette) }}
-                    className={`aspect-square w-full cursor-crosshair p-0 border-0 ${
+                    className={`aspect-square w-full cursor-crosshair border-0 p-0 ${
                       showGridLines ? 'ring-[0.5px] ring-inset ring-slate-950/30' : ''
-                    } ${inScenario ? 'ring-1 ring-inset ring-amber-300/80' : ''} ${
+                    } ${inScenario ? 'ring-1 ring-inset ring-amber-300/85' : ''} ${
                       inRegion ? 'ring-1 ring-inset ring-emerald-300/85' : ''
                     } ${isSelected ? 'ring-2 ring-inset ring-white' : ''}`}
                   />
@@ -241,31 +294,73 @@ export const ForecastMap: React.FC<ForecastMapProps> = ({
             )}
           </div>
 
-          {showGeoOverlay && (
+          {(showGeoOverlay || (windVectors && windVectors.length > 0)) && (
             <svg
               viewBox="0 0 360 320"
               className="pointer-events-none absolute inset-0 h-full w-full"
               aria-hidden="true"
             >
-              <path
-                d={coastPath}
-                fill="none"
-                stroke="rgba(248, 250, 252, 0.55)"
-                strokeWidth="1.2"
-              />
-              <path
-                d={northPath}
-                fill="none"
-                stroke="rgba(248, 250, 252, 0.35)"
-                strokeDasharray="3 2"
-                strokeWidth="1.0"
-              />
-              <path
-                d={lankaPath}
-                fill="none"
-                stroke="rgba(248, 250, 252, 0.5)"
-                strokeWidth="1.0"
-              />
+              {showGeoOverlay && (
+                <>
+                  <path
+                    d={coastPath}
+                    fill="none"
+                    stroke="rgba(248, 250, 252, 0.55)"
+                    strokeWidth="1.2"
+                  />
+                  <path
+                    d={northPath}
+                    fill="none"
+                    stroke="rgba(248, 250, 252, 0.35)"
+                    strokeDasharray="3 2"
+                    strokeWidth="1.0"
+                  />
+                  <path
+                    d={lankaPath}
+                    fill="none"
+                    stroke="rgba(248, 250, 252, 0.5)"
+                    strokeWidth="1.0"
+                  />
+                </>
+              )}
+
+              {windVectors &&
+                windVectors.map((w) => {
+                  const cx = ((w.lon - 65.0) / 36.0) * 360;
+                  const cy = ((38.0 - w.lat) / 32.0) * 320;
+                  const arrowLen = Math.min(10, Math.max(4.5, 4.5 + w.speedMs * 0.35));
+                  return (
+                    <g
+                      key={`${w.latIdx}-${w.lonIdx}`}
+                      transform={`translate(${cx.toFixed(1)}, ${cy.toFixed(1)}) rotate(${w.bearingDeg.toFixed(1)})`}
+                    >
+                      <line
+                        x1="0"
+                        y1={arrowLen * 0.5}
+                        x2="0"
+                        y2={-arrowLen * 0.5}
+                        stroke="rgba(2, 6, 23, 0.85)"
+                        strokeWidth="2.4"
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1="0"
+                        y1={arrowLen * 0.5}
+                        x2="0"
+                        y2={-arrowLen * 0.5}
+                        stroke="#f8fafc"
+                        strokeWidth="1.2"
+                        strokeLinecap="round"
+                      />
+                      <polygon
+                        points={`0,${(-arrowLen * 0.5 - 2.8).toFixed(1)} -2.3,${(-arrowLen * 0.5 + 1.2).toFixed(1)} 2.3,${(-arrowLen * 0.5 + 1.2).toFixed(1)}`}
+                        fill="#f8fafc"
+                        stroke="rgba(2, 6, 23, 0.85)"
+                        strokeWidth="0.6"
+                      />
+                    </g>
+                  );
+                })}
             </svg>
           )}
         </div>
@@ -277,7 +372,20 @@ export const ForecastMap: React.FC<ForecastMapProps> = ({
         unit={unit}
         digits={digits}
         palette={activePalette}
+        scaleLabel={
+          scaleLabel ??
+          (diverging
+            ? `Difference = Multiverse − Prime (${unit}), symmetric zero-centered scale`
+            : undefined)
+        }
       />
+
+      {windVectors && windVectors.length > 0 && (
+        <div className="mt-1 flex items-center gap-1.5 text-[10px] text-cyan-200/90">
+          <Wind className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span>Arrows: {WIND_DIRECTION_CONVENTION} ({windVectors.length} sampled grid vectors)</span>
+        </div>
+      )}
 
       <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400">
         <span>65.5°E (West)</span>

@@ -123,13 +123,14 @@ export const SavedSimulationsPage: React.FC<SavedSimulationsPageProps> = ({
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
+              <caption className="visually-hidden">Side-by-side regional summary comparison</caption>
               <thead>
                 <tr className="border-b border-slate-800 text-slate-400">
-                  <th className="py-2 pr-3">Region</th>
-                  <th className="py-2 px-3 text-right">#{comparedRuns[0].id} Δ Rain</th>
-                  <th className="py-2 px-3 text-right">#{comparedRuns[1].id} Δ Rain</th>
-                  <th className="py-2 px-3 text-right">#{comparedRuns[0].id} Δ T2m (K)</th>
-                  <th className="py-2 pl-3 text-right">#{comparedRuns[1].id} Δ T2m (K)</th>
+                  <th scope="col" className="py-2 pr-3">Region</th>
+                  <th scope="col" className="py-2 px-3 text-right">#{comparedRuns[0].id} Δ Rain (mm/d)</th>
+                  <th scope="col" className="py-2 px-3 text-right">#{comparedRuns[1].id} Δ Rain (mm/d)</th>
+                  <th scope="col" className="py-2 px-3 text-right">#{comparedRuns[0].id} Δ T2m (°C)</th>
+                  <th scope="col" className="py-2 pl-3 text-right">#{comparedRuns[1].id} Δ T2m (°C)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
@@ -210,13 +211,14 @@ export const SavedSimulationsPage: React.FC<SavedSimulationsPageProps> = ({
               </p>
             )}
             <table className="w-full text-left text-xs">
+              <caption className="visually-hidden">Saved run regional summary details</caption>
               <thead>
                 <tr className="border-b border-slate-800 text-slate-400">
-                  <th className="py-2 pr-2">Region</th>
-                  <th className="py-2 px-2 text-right">Norm Rain</th>
-                  <th className="py-2 px-2 text-right">Scen Rain</th>
-                  <th className="py-2 px-2 text-right">Δ Rain</th>
-                  <th className="py-2 pl-2 text-right">Δ T2m (K)</th>
+                  <th scope="col" className="py-2 pr-2">Region</th>
+                  <th scope="col" className="py-2 px-2 text-right">Prime Rain</th>
+                  <th scope="col" className="py-2 px-2 text-right">Multiverse Rain</th>
+                  <th scope="col" className="py-2 px-2 text-right">Δ Rain (mm/d)</th>
+                  <th scope="col" className="py-2 pl-2 text-right">Δ T2m (°C)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">

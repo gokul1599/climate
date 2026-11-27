@@ -75,6 +75,7 @@ interface MapLegendProps {
   unit: string;
   digits?: number;
   palette: PaletteKind;
+  scaleLabel?: string;
 }
 
 export const MapLegend: React.FC<MapLegendProps> = ({
@@ -83,6 +84,7 @@ export const MapLegend: React.FC<MapLegendProps> = ({
   unit,
   digits = 2,
   palette,
+  scaleLabel,
 }) => {
   const stops = [0, 0.25, 0.5, 0.75, 1].map((t) => samplePaletteColor(t, palette));
   const midVal = (minVal + maxVal) / 2;
@@ -98,11 +100,16 @@ export const MapLegend: React.FC<MapLegendProps> = ({
         <span>
           {minVal.toFixed(digits)} {unit}
         </span>
-        <span>{midVal.toFixed(digits)}</span>
+        <span>
+          {midVal.toFixed(digits)} {unit}
+        </span>
         <span>
           {maxVal.toFixed(digits)} {unit}
         </span>
       </div>
+      {scaleLabel && (
+        <div className="text-[10px] text-slate-400">{scaleLabel}</div>
+      )}
     </div>
   );
 };

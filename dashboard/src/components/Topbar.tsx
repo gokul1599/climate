@@ -66,7 +66,7 @@ export const Topbar: React.FC<TopbarProps> = ({
             status={modelStatus}
             detail={
               backendHealthy
-                ? `${modelName || 'ClimResCNN'}${inferenceMs !== null ? ` · ${inferenceMs.toFixed(0)}ms` : ''}`
+                ? `${modelName || 'Model unavailable'}${inferenceMs !== null ? ` · ${inferenceMs.toFixed(0)}ms` : ''}`
                 : 'Unavailable'
             }
           />

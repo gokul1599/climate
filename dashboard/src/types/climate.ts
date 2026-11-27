@@ -11,7 +11,42 @@ export type NavSection =
 
 export type VariableIndex = 0 | 1 | 2 | 3 | 4 | 5;
 
+export type DisplayLayerKey = 't2m' | 'tp' | 'u10' | 'v10' | 'msl' | 'tcwv' | 'wind';
+
+export type SimulationStatusKind = 'ready' | 'running' | 'success' | 'failed' | 'empty';
+
+export interface MapViewportState {
+  zoom: number;
+  panX: number;
+  panY: number;
+}
+
+export interface PlaybackSpeed {
+  label: '1×' | '2×' | '4×';
+  intervalMs: number;
+}
+
 export type PaletteKind = 'thermal' | 'precip' | 'wind' | 'pressure' | 'moisture' | 'diverging';
+
+export interface DisplayLayerMeta {
+  key: DisplayLayerKey;
+  channelIndex: VariableIndex | null;
+  label: string;
+  shortLabel: string;
+  unit: string;
+  apiUnit: string;
+  digits: number;
+  diffDigits: number;
+  palette: PaletteKind;
+  description: string;
+}
+
+export interface SimulationNotification {
+  id: number;
+  kind: 'success' | 'error' | 'info';
+  title: string;
+  detail: string;
+}
 
 export interface VariableMeta {
   index: VariableIndex;
@@ -283,6 +318,7 @@ export interface EvaluationBundle {
   challenger_manifest?: Record<string, unknown> | null;
   challenger_uncertainty_bands?: UncertaintyBands | null;
   model_comparison?: Record<string, unknown> | null;
+  operation_70_70_matrix?: Record<string, unknown> | null;
 }
 
 export interface CustomExperimentPayload {

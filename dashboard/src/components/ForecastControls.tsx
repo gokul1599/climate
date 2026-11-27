@@ -1,19 +1,24 @@
 import React from 'react';
 import { Download, Play, RefreshCw, RotateCcw, Save } from 'lucide-react';
-import { SCENARIOS, VARIABLES } from '../services/api';
-import { SampleWindow, ScenarioKey, VariableIndex } from '../types/climate';
+import { SCENARIOS } from '../services/api';
+import { DISPLAY_LAYERS } from '../utils/climateDisplay';
+import { DisplayLayerKey, SampleWindow, ScenarioKey } from '../types/climate';
+import { ForecastPlaybackControls } from './ForecastPlaybackControls';
 
 interface ForecastControlsProps {
   windows: SampleWindow[];
   windowIdx: number;
   onChangeWindow: (idx: number) => void;
-  varIdx: VariableIndex;
-  onChangeVar: (idx: VariableIndex) => void;
+  layerKey: DisplayLayerKey;
+  onChangeLayer: (key: DisplayLayerKey) => void;
   scenario: ScenarioKey;
   onChangeScenario: (sc: ScenarioKey) => void;
   dayIdx: number;
+  maxDayIdx?: number;
+  allowD0?: boolean;
   onChangeDay: (d: number) => void;
   loading: boolean;
+  reducedMotion?: boolean;
   canSave: boolean;
   dbConnected: boolean;
   onRun: () => void;
@@ -26,13 +31,16 @@ export const ForecastControls: React.FC<ForecastControlsProps> = ({
   windows,
   windowIdx,
   onChangeWindow,
-  varIdx,
-  onChangeVar,
+  layerKey,
+  onChangeLayer,
   scenario,
   onChangeScenario,
   dayIdx,
+  maxDayIdx = 9,
+  allowD0 = true,
   onChangeDay,
   loading,
+  reducedMotion = false,
   canSave,
   dbConnected,
   onRun,
@@ -55,8 +63,9 @@ export const ForecastControls: React.FC<ForecastControlsProps> = ({
           <select
             id="ctrl-window"
             value={windowIdx}
+            disabled={loading}
             onChange={(e) => onChangeWindow(Number(e.target.value))}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 disabled:opacity-50"
           >
             {windows.map((w, idx) => (
               <option key={w.id} value={idx}>
@@ -68,17 +77,17 @@ export const ForecastControls: React.FC<ForecastControlsProps> = ({
 
         <div>
           <label htmlFor="ctrl-var" className="mb-1 block text-[11px] font-medium text-slate-400">
-            Climate Variable
+            Climate Layer (Display Units)
           </label>
           <select
             id="ctrl-var"
-            value={varIdx}
-            onChange={(e) => onChangeVar(Number(e.target.value) as VariableIndex)}
+            value={layerKey}
+            onChange={(e) => onChangeLayer(e.target.value as DisplayLayerKey)}
             className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
           >
-            {VARIABLES.map((v) => (
-              <option key={v.key} value={v.index}>
-                {v.label} ({v.unit})
+            {DISPLAY_LAYERS.map((l) => (
+              <option key={l.key} value={l.key}>
+                {l.label} ({l.unit})
               </option>
             ))}
           </select>
@@ -94,8 +103,9 @@ export const ForecastControls: React.FC<ForecastControlsProps> = ({
           <select
             id="ctrl-scenario"
             value={scenario}
+            disabled={loading}
             onChange={(e) => onChangeScenario(e.target.value as ScenarioKey)}
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 disabled:opacity-50"
           >
             {SCENARIOS.map((s) => (
               <option key={s.key} value={s.key}>
@@ -123,17 +133,18 @@ export const ForecastControls: React.FC<ForecastControlsProps> = ({
           <button
             type="button"
             onClick={onReset}
+            disabled={loading}
             title="Reset controls to Normal Day 1"
             aria-label="Reset forecast controls"
-            className="rounded-lg border border-slate-700 bg-slate-950 p-2 text-slate-300 hover:bg-slate-800 hover:text-white"
+            className="rounded-lg border border-slate-700 bg-slate-950 p-2 text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-40"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
 
           <button
             type="button"
             onClick={onOpenSave}
-            disabled={!canSave || !dbConnected}
+            disabled={!canSave || !dbConnected || loading}
             title={
               dbConnected
                 ? 'Save simulation summary to Neon PostgreSQL'
@@ -157,38 +168,17 @@ export const ForecastControls: React.FC<ForecastControlsProps> = ({
         </div>
       </div>
 
-      <div className="border-t border-slate-800/80 pt-3">
-        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <label htmlFor="ctrl-day-slider" className="font-semibold text-slate-200">
-            Forecast Horizon: Day {dayIdx + 1} of 10
-          </label>
-          <span className="text-[11px] text-slate-400">{activeScenario.description}</span>
-        </div>
-        <input
-          id="ctrl-day-slider"
-          type="range"
-          min={0}
-          max={9}
-          value={dayIdx}
-          onChange={(e) => onChangeDay(Number(e.target.value))}
-          className="w-full accent-cyan-400"
+      <div className="space-y-2 border-t border-slate-800/80 pt-3">
+        <p className="text-[11px] text-slate-400">{activeScenario.description}</p>
+        <ForecastPlaybackControls
+          dayIdx={dayIdx}
+          maxDayIdx={maxDayIdx}
+          allowD0={allowD0}
+          onChangeDay={onChangeDay}
+          isSimulating={loading}
+          reducedMotion={reducedMotion}
+          compact
         />
-        <div className="mt-1.5 flex justify-between text-[11px] text-slate-400">
-          {Array.from({ length: 10 }, (_, d) => (
-            <button
-              key={d}
-              type="button"
-              onClick={() => onChangeDay(d)}
-              className={`rounded px-1.5 py-0.5 transition ${
-                dayIdx === d
-                  ? 'bg-cyan-500/20 text-cyan-300 font-semibold border border-cyan-500/30'
-                  : 'hover:text-slate-200'
-              }`}
-            >
-              D{d + 1}
-            </button>
-          ))}
-        </div>
       </div>
     </div>
   );

@@ -1,9 +1,14 @@
 import {
+  convertChannelValue,
+  windSpeedMs,
+} from '../utils/climateDisplay';
+import {
   CustomExperimentPayload,
   CustomPerturbationConfig,
   DayDomainMetric,
   DayRegionMetric,
   DbStatus,
+  DisplayLayerKey,
   EvaluationBundle,
   GridCellSelection,
   RegionalIndicator,
@@ -293,6 +298,7 @@ export async function saveSimulationRun(payload: {
   doy_sincos: [number, number];
   steps: number;
   inference_ms: number;
+  model_version?: string;
   configuration: Record<string, unknown>;
   regional_summary: RegionalIndicator[];
   anomalies?: RegionalIndicator[] | null;
@@ -630,15 +636,36 @@ function gridStats(grid: number[][]): { mean: number; min: number; max: number }
   return { mean: sum / Math.max(cnt, 1), min, max };
 }
 
+function computeDisplayPlane(step: number[][][], layer: VariableIndex | DisplayLayerKey): number[][] {
+  if (layer === 'wind') {
+    return Array.from({ length: 32 }, (_, i) =>
+      Array.from({ length: 36 }, (_, j) => windSpeedMs(step[2][i][j], step[3][i][j])),
+    );
+  }
+  const layerKey: DisplayLayerKey =
+    typeof layer === 'number'
+      ? (VARIABLES[layer]?.key ?? 'tp')
+      : layer;
+  const chIdx =
+    typeof layer === 'number'
+      ? layer
+      : (VARIABLES.find((v) => v.key === layer)?.index ?? 1);
+  return Array.from({ length: 32 }, (_, i) =>
+    Array.from({ length: 36 }, (_, j) => convertChannelValue(layerKey, step[chIdx][i][j], false)),
+  );
+}
+
 export function computeDomainDaySeries(
   normalRollout: number[][][][],
   perturbedRollout: number[][][][] | null,
-  varIdx: VariableIndex,
+  layer: VariableIndex | DisplayLayerKey,
 ): DayDomainMetric[] {
   return normalRollout.map((step, idx) => {
-    const nSt = gridStats(step[varIdx]);
+    const nGrid = computeDisplayPlane(step, layer);
+    const nSt = gridStats(nGrid);
     const nRain = gridStats(step[1]);
-    const pSt = perturbedRollout ? gridStats(perturbedRollout[idx][varIdx]) : undefined;
+    const pGrid = perturbedRollout ? computeDisplayPlane(perturbedRollout[idx], layer) : undefined;
+    const pSt = pGrid ? gridStats(pGrid) : undefined;
     const pRain = perturbedRollout ? gridStats(perturbedRollout[idx][1]) : undefined;
     return {
       day: idx + 1,
@@ -661,14 +688,16 @@ export function computeDomainDaySeries(
 export function computeRegionalTimeSeries(
   normalRollout: number[][][][],
   perturbedRollout: number[][][][] | null,
-  varIdx: VariableIndex,
+  layer: VariableIndex | DisplayLayerKey,
   box: [number, number, number, number],
   cell?: GridCellSelection | null,
 ): DayRegionMetric[] {
   return normalRollout.map((step, idx) => {
+    const nGrid = computeDisplayPlane(step, layer);
+    const pGrid = perturbedRollout ? computeDisplayPlane(perturbedRollout[idx], layer) : undefined;
     if (cell) {
-      const nv = step[varIdx][cell.latIdx][cell.lonIdx];
-      const pv = perturbedRollout ? perturbedRollout[idx][varIdx][cell.latIdx][cell.lonIdx] : undefined;
+      const nv = nGrid[cell.latIdx][cell.lonIdx];
+      const pv = pGrid ? pGrid[cell.latIdx][cell.lonIdx] : undefined;
       return {
         day: idx + 1,
         label: `Day ${idx + 1}`,
@@ -686,13 +715,13 @@ export function computeRegionalTimeSeries(
       if (LAT[i] < la0 || LAT[i] > la1) continue;
       for (let j = 0; j < 36; j++) {
         if (LON[j] < lo0 || LON[j] > lo1) continue;
-        nSum += step[varIdx][i][j];
-        if (perturbedRollout) pSum += perturbedRollout[idx][varIdx][i][j];
+        nSum += nGrid[i][j];
+        if (pGrid) pSum += pGrid[i][j];
         cnt++;
       }
     }
     const nv = nSum / Math.max(cnt, 1);
-    const pv = perturbedRollout ? pSum / Math.max(cnt, 1) : undefined;
+    const pv = pGrid ? pSum / Math.max(cnt, 1) : undefined;
     return {
       day: idx + 1,
       label: `Day ${idx + 1}`,
