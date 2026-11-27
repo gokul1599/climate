@@ -1,147 +1,230 @@
-"""Generate the exact two-page technical brief PDF (brief.pdf) using ReportLab."""
+"""Generate an accurate, tightly formatted 2-page A4 technical brief (`brief.pdf`)."""
 from __future__ import annotations
 
 from pathlib import Path
+
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import (
+    PageBreak,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
+ROOT_DIR = Path(__file__).resolve().parents[1]
 
 
-def build_brief(out_path: Path) -> None:
+def build_brief(out_path: Path | None = None) -> Path:
+    target = out_path or (ROOT_DIR / "brief.pdf")
     doc = SimpleDocTemplate(
-        str(out_path),
+        str(target),
         pagesize=A4,
         leftMargin=14 * mm,
         rightMargin=14 * mm,
         topMargin=12 * mm,
         bottomMargin=12 * mm,
+        title="MonsoonVerse — Multiverse of Monsoon Technical Brief",
+        author="MonsoonVerse Engineering Team",
     )
-    styles = getSampleStyleSheet()
-    title_s = ParagraphStyle("T", parent=styles["Title"], fontSize=15, leading=18, textColor=colors.HexColor("#0f172a"), spaceAfter=2)
-    sub_s = ParagraphStyle("S", parent=styles["Normal"], fontSize=9, leading=11, textColor=colors.HexColor("#475569"), spaceAfter=6)
-    h2_s = ParagraphStyle("H2", parent=styles["Heading2"], fontSize=10.5, leading=13, textColor=colors.HexColor("#0369a1"), spaceBefore=5, spaceAfter=2)
-    body_s = ParagraphStyle("B", parent=styles["Normal"], fontSize=8.5, leading=11.3, textColor=colors.HexColor("#1e293b"), spaceAfter=3)
 
-    # ---------------- PAGE 1: MODEL DESIGN & SCIENTIFIC VALIDATION ----------------
-    p1 = [
-        Paragraph("MONSOONVERSE — Multiverse of Monsoon", title_s),
-        Paragraph("Page 1: Model Design, Training & Scientific Validation · Yugaantar DevForge Track 2", sub_s),
-        Paragraph("1. Problem Statement, Dataset & Preprocessing", h2_s),
+    base = getSampleStyleSheet()
+    ink = colors.HexColor("#0F172A")
+    slate = colors.HexColor("#334155")
+    accent = colors.HexColor("#0F766E")
+    border = colors.HexColor("#CBD5E1")
+    tint = colors.HexColor("#F0FDFA")
+
+    s_title = ParagraphStyle(
+        "TitleMV", parent=base["Heading1"], fontSize=16, leading=19, textColor=ink, spaceAfter=2
+    )
+    s_sub = ParagraphStyle(
+        "SubMV", parent=base["Normal"], fontSize=8.8, leading=11.5, textColor=accent, spaceAfter=6
+    )
+    s_h2 = ParagraphStyle(
+        "H2MV", parent=base["Heading2"], fontSize=10.5, leading=13, textColor=ink, spaceBefore=5, spaceAfter=2
+    )
+    s_body = ParagraphStyle(
+        "BodyMV", parent=base["Normal"], fontSize=8.5, leading=11.5, textColor=slate, spaceAfter=3.5
+    )
+    s_bullet = ParagraphStyle(
+        "BulletMV", parent=s_body, leftIndent=10, firstLineIndent=-7, spaceAfter=2.5
+    )
+
+    story = []
+
+    # ---------------- PAGE 1 ----------------
+    story.append(Paragraph("MonsoonVerse — Multiverse of Monsoon", s_title))
+    story.append(
         Paragraph(
-            "India's monsoon exhibits tightly coupled temperature, wind, pressure, moisture, and precipitation dynamics. "
-            "MonsoonVerse is an offline, CPU-efficient climate digital twin trained on <i>india_climate_train.nc</i> "
-            "(2005–2021, 6,209 daily steps, 0 missing days/NaNs) on a 32×36 1°×1° ERA5-derived grid (6.5°–37.5°N, 65.5°–100.5°E). "
-            "Dynamic channels in fixed order are <i>t2m</i> (K), <i>tp</i> (mm/day), <i>u10</i> (m/s), <i>v10</i> (m/s), "
-            "<i>msl</i> (Pa), and <i>tcwv</i> (kg/m²), paired with static <i>land_sea_mask</i> and <i>orography_m</i>. "
-            "We enforce a strict chronological split (2005-01-01 to 2018-08-07 train; 10-day gap; 2018-08-18 to 2021-12-31 val) "
-            "and z-score normalise internally via <i>stats.json</i> while keeping all API boundaries in physical units.",
-            body_s,
-        ),
-        Paragraph("2. Model Architecture, Conditioning & Training Strategy", h2_s),
+            "Yugaantar Track 2 Technical Brief | CPU-Offline 1°×1° Indian Monsoon Digital Twin (MonsoonVerse-LocalResNet-v4)",
+            s_sub,
+        )
+    )
+
+    story.append(Paragraph("1. Problem Statement & Operational Contract", s_h2))
+    story.append(
         Paragraph(
-            "<i>MonsoonResCNN</i> is a compact 2D Residual CNN (32 hidden channels, 5 residual blocks, 3×3 replicate-padded "
-            "convolutions, GroupNorm, SiLU) ingesting 28 channels [B, 28, 32, 36]: 3 historical days × 6 dynamic fields (18), "
-            "2 static fields (2), broadcast day-of-year sin/cos (2), and 6 training-only daily climatology channels (<i>clim_norm</i>) "
-            "for the target day. It predicts the normalised residual <i>next_state = latest_state + delta</i>. "
-            "Training uses a 7-epoch curriculum multi-step rollout (h=1→4→8) with latitude-, channel- (1.35× <i>tp</i>), and "
-            "lead-weighted SmoothL1+MSE loss. During 10-day autoregressive rollout, <i>doy_sincos</i> rotates +1 day/step, "
-            "inference is deterministic (eval mode), and <i>tp ≥ 0</i> is enforced in physical space.",
-            body_s,
-        ),
-        Paragraph("3. Quantitative Validation, Baselines, Drift & Blurring", h2_s),
+            "MonsoonVerse is a deterministic, CPU-executable surrogate forecasting system over the Indian monsoon domain "
+            "(32×36 grid spanning 6.5°N–37.5°N, 65.5°E–100.5°E at 1°×1°). Given 3 consecutive days of physical surface state "
+            "(2m temperature <i>t2m</i> [K], daily precipitation <i>tp</i> [mm/day], 10m winds <i>u10, v10</i> [m/s], sea-level "
+            "pressure <i>msl</i> [Pa], column water vapour <i>tcwv</i> [kg/m²]), sinusoidal day-of-year encoding, and an optional "
+            "perturbation field, the FastAPI service executes an autoregressive rollout up to 14 days (scored at 10 days) under a "
+            "5.0 s hard latency SLA with zero live internet calls or test-time dataset access.",
+            s_body,
+        )
+    )
+
+    story.append(Paragraph("2. Promoted Architecture & Training Pipeline (LocalResNet-v4)", s_h2))
+    story.append(
+        Paragraph(
+            "• <b>Data Hygiene & Split Isolation:</b> Trained strictly on Copernicus ERA5 reanalysis (india_climate_train.nc, "
+            "6,209 days): 2005–2019 training (5,475 samples) and 2020–2021 held-out benchmark (728 samples), with train-only "
+            "channel z-score normalization and non-negative <i>tp</i> enforcement.",
+            s_bullet,
+        )
+    )
+    story.append(
+        Paragraph(
+            "• <b>Spatial LocalResNet-v4 Design (313,030 params):</b> 24 input channels (3×6 dynamic channels + 2 static fields "
+            "[elevation, land-sea mask] + 2 <i>doy_sincos</i> planes + 2 normalized lat/lon coordinate planes) pass through a "
+            "64-channel stem and 4 GroupNorm-free dilated residual blocks (dilations [1, 2, 4, 1], replicate padding, residual "
+            "init scale 0.25) to predict physical day-to-day state deltas.",
+            s_bullet,
+        )
+    )
+    story.append(
+        Paragraph(
+            "• <b>Two-Stage Physics-Aware Rollout Objective:</b> Stage 1 (14 epochs, 1-step supervised) stabilizes local "
+            "tendencies; Stage 2 (8 epochs, 8-step differentiable rollout) optimizes 0.30 MSE + 0.70 Huber across weighted channels, "
+            "a 2.05× boost on heavy rainfall (&ge;10 mm/day), spatial finite-difference gradient L1 (0.14), vorticity/divergence "
+            "conservation loss (0.08), and a one-sided variance floor (0.10, min ratio 0.72) to defeat autoregressive blurring.",
+            s_bullet,
+        )
+    )
+
+    story.append(Paragraph("3. Leakage-Free Benchmark Progression (Protocol A: 52 Windows, 2020–2021)", s_h2))
+    tbl_data = [
+        ["Model Variant", "RMSE (/30)", "CSI (/15)", "Anti-Blur (/10)", "Causality (/15)", "Total (/70)", "Warm BoB", "Stall", "CPU Eval"],
+        ["ClimResCNN (Incumbent)", "13.53", "3.51", "10.00", "12.84", "39.87", "11/13", "0/13", "41.52 ms"],
+        ["LocalResNet-v3 (s42)", "26.65", "15.00", "10.00", "12.84", "64.49", "10/13", "1/13", "48.58 ms"],
+        ["LocalResNet-v4 (s123, Active)", "27.14", "15.00", "10.00", "13.41", "65.56", "13/13", "2/13", "50.21 ms"],
     ]
-
-    t1 = Table(
-        [
-            ["Metric (82 Val Windows, 2018–2021)", "Baseline (Ep 4)", "Accepted (ClimResCNN)", "Persistence / Clim", "Status"],
-            ["Day-1 Mean SS vs Best / CSI", "+0.1583 / 0.4339", "+0.1564 / 0.4374", "0.3841 / 0.2576", "Beats both"],
-            ["Day-4 Mean SS vs Best / CSI", "-0.0184 / 0.3048", "+0.0441 / 0.3023", "0.1897 / 0.2702", "Positive (+4.41%)"],
-            ["Day-8 Mean SS vs Best / CSI", "-0.1461 / 0.3207", "-0.0292 / 0.2835", "0.1896 / 0.2861", "+11.7% gain vs Ep4"],
-            ["Day-4 Mean SS vs Persistence", "+0.1856", "+0.2363", "0.0000", "Passes hard gate"],
-            ["Day-8 Spatial Variance (Anti-Blur)", "10.0 / 10.0 pts", "10.0 / 10.0 pts", "—", "Within [0.40, 2.50]"],
-            ["CPU 10-Day Latency / Validity", "69.7 ms / 82/82", "73.5 ms / 82/82", "—", "0 NaNs, < 5,000 ms"],
-        ],
-        colWidths=[54 * mm, 30 * mm, 35 * mm, 32 * mm, 29 * mm],
-    )
-    t1.setStyle(
+    tbl = Table(tbl_data, colWidths=[45 * mm, 17 * mm, 15 * mm, 21 * mm, 21 * mm, 16 * mm, 16 * mm, 13 * mm, 18 * mm])
+    tbl.setStyle(
         TableStyle(
             [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")),
+                ("BACKGROUND", (0, 0), (-1, 0), ink),
                 ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("FONTSIZE", (0, 0), (-1, -1), 7.6),
-                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
-                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
-                ("PADDING", (0, 0), (-1, -1), 3.2),
+                ("BACKGROUND", (0, 3), (-1, 3), tint),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTNAME", (0, 3), (-1, 3), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+                ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                ("ALIGN", (0, 0), (0, -1), "LEFT"),
+                ("GRID", (0, 0), (-1, -1), 0.4, border),
+                ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
             ]
         )
     )
-    p1.append(t1)
-    p1.append(Spacer(1, 3 * mm))
-    p1.extend(
-        [
-            Paragraph("4. Drift, Failure Modes & Scientific Limitations", h2_s),
-            Paragraph(
-                "Conditioning on training climatology prevents multi-day drift (0/82 validity failures) and preserves Day-8 spatial "
-                "variance (10/10 anti-blur). However, (1) 1°×1° (~111 km) resolution smooths mesoscale convective extremes and steep "
-                "orographic rainfall; (2) <i>t2m</i> (-19.1%) and <i>tcwv</i> (-2.8%) still trail climatology at Day 8; "
-                "(3) hidden post-2023-01-10 judge windows cannot be tested locally.",
-                body_s,
-            ),
-            PageBreak(),
-        ]
+    story.append(tbl)
+    story.append(Spacer(1, 4))
+    story.append(
+        Paragraph(
+            "LocalResNet-v4 gains +25.69 points over ClimResCNN (+1.07 over v3), reaching Day-1/4/8 mean skill scores of "
+            "0.2366 / 0.0810 / 0.0081, heavy-rain CSI of 0.5406 / 0.3884 / 0.2890, Day-8 spatial variance ratios [0.88–1.32] "
+            "(well above the 0.40 collapse threshold), zero validity failures, and bitwise CPU determinism.",
+            s_body,
+        )
     )
 
-    # ---------------- PAGE 2: VISUALIZATION, PERTURBATIONS & IMPACT ----------------
-    p2 = [
-        Paragraph("MONSOONVERSE — Visualization, Perturbations & Impact", title_s),
-        Paragraph("Page 2: Scenario Simulation, Impact Explorer & Offline Reproducibility", sub_s),
-        Paragraph("5. Perturbation Simulation & Spatial Propagation", h2_s),
+    # ---------------- PAGE 2 ----------------
+    story.append(PageBreak())
+    story.append(Paragraph("4. Perturbation Causality, Scientific Boundaries & Failure Modes", s_h2))
+    story.append(
         Paragraph(
-            "Physical-unit perturbations are added exclusively to <i>init_states[-1]</i> prior to normalisation. On the official "
-            "monsoon validation test: (a) <i>warm_ocean</i> (+3.0 K <i>t2m</i>, +15% <i>tcwv</i> over Bay of Bengal 8°–20°N, 82°–94°E) "
-            "achieves 99.85% Day-1 localisation, propagates outward over Days 4–8 without teleportation (far-field 0.00054), "
-            "and remains stable; (b) <i>monsoon_stall</i> (-40% <i>u10/v10</i> over Arabian Sea 8°–20°N, 65°–75°E) achieves 99.93% "
-            "Day-1 localisation and stability, though its outward Days 4–8 growth stayed below the official propagation threshold "
-            "(13.13/15 causality pts); (c) <i>null/zeros</i> yields 0.00 max difference (exact determinism).",
-            body_s,
-        ),
-        Paragraph("6. Interactive Dashboard & Normal-vs-Shock Comparison", h2_s),
+            "• <b>Bay of Bengal Warm Anomaly (warm_ocean):</b> +2σ heating and moistening over [8°–20°N, 82°–94°E] achieves "
+            "<b>13/13 (100%)</b> outward propagation in LocalResNet-v4 with zero far-field teleportation and safe variance bounds "
+            "(max std 3.41 &le; 5.0).",
+            s_bullet,
+        )
+    )
+    story.append(
         Paragraph(
-            "The React + TypeScript + Tailwind + Recharts dashboard connects live to <i>POST /health</i>, the simulation API, "
-            "and <i>/api/sample-windows</i>. Users select a validation window, climate variable (all 6 channels), forecast day (D1–D10), "
-            "and scenario (Normal, Warm Bay of Bengal, Arabian Sea Stall, Zero Check). The UI renders side-by-side Normal, Perturbed, "
-            "and diverging Difference (<i>Perturbed − Normal</i>) 32×36 India grid maps (south-to-north) alongside 10-day domain-mean "
-            "and peak-rainfall evolution charts.",
-            body_s,
-        ),
-        Paragraph("7. Regional Impact Explorer & Defensible Use Case", h2_s),
+            "• <b>Arabian Sea Wind Slowdown (monsoon_stall, 2/13):</b> Reducing u10, v10 by 40% inside [8°–20°N, 65°–75°E] triples "
+            "outside-box energy over ClimResCNN, lifting pass rate from 0/13 to 2/13. Outside JJAS (DJF/MAM/OND), dry "
+            "tropospheric stability damps wind anomalies before convective amplification can reach the 0.02×max_tot energy floor; "
+            "forcing larger synthetic growth via a Lyapunov ablation caused RMSE skill collapse (negative result rejected).",
+            s_bullet,
+        )
+    )
+    story.append(
         Paragraph(
-            "The Impact Explorer (<i>impact/regional_analysis.py</i>) aggregates 10-day rollouts across six Indian regions "
-            "(Western Ghats &amp; Konkan, Central India Monsoon Core, Indo-Gangetic Plain, Northeast India, Bay of Bengal, Arabian Sea) "
-            "to compute regional mean rainfall, rainfall anomalies, heavy-rain cell-days (≥10 mm/day), ΔT, and ΔTCWV. "
-            "<b>Use Case — Agricultural &amp; Water-Resource Screening:</b> Comparing Normal vs. Arabian Sea Stall scenarios highlights "
-            "simulated moisture-transport reductions and rainfall deficits over the Western Ghats and Central India core. "
-            "<b>Caveat:</b> All outputs are exploratory model-derived indicators, not operational flood, crop-loss, or disaster warnings.",
-            body_s,
-        ),
-        Paragraph("8. Offline Reproducibility & Repository Integrity", h2_s),
-        Paragraph(
-            "Root <i>serve.py</i> listens on <i>0.0.0.0:8000</i> with zero external network calls or data downloads at inference. "
-            "All inference assets (<i>model.pt</i>, <i>stats.json</i>, <i>static_fields.npz</i>, <i>climatology.npz</i>) are "
-            "bundled in-repo. Official <i>monsoon_r1.repo_scan</i> scores <b>15.0/15.0</b> (0 flags); "
-            "<i>monsoon_r1.schema_validator</i> passes all 6 checks (2.1s–2.3s wall time, 1.17 MB JSON); "
-            "<i>pytest</i> passes 8/8 tests. Repository: <i>https://github.com/gokul1599/climate</i> (MIT / CC BY 4.0 ERA5 attribution).",
-            body_s,
-        ),
-    ]
+            "• <b>Non-Operational & Deterministic Uncertainty Disclosure:</b> Forecasts are single deterministic rollouts, not "
+            "ensembles. Quantile bands (p05–p95) displayed in the UI represent empirical historical validation residuals, and the "
+            "Regional Stress Explorer's apparent heat-stress metric is explicitly labeled as an unvalidated comparative proxy.",
+            s_bullet,
+        )
+    )
 
-    doc.build(p1 + p2)
+    story.append(Paragraph("5. Production Architecture, Hardening & Product Experience", s_h2))
+    story.append(
+        Paragraph(
+            "• <b>Strict API & Security Hardening:</b> /simulate enforces the R1 14-day maximum (MAX_STEPS=14), clamps float32 "
+            "precipitation rounding noise [-1e-3, 0) to 0.0 while rejecting true negative rain (422), bounds JSON/b64 payloads "
+            "to 20 MB (413), fails closed on unknown MONSOONVERSE_MODEL_VARIANT values, validates PostgreSQL save payloads "
+            "(rejecting NaN/Inf before DB I/O), and checks active-variant checkpoint/normalization assets independently.",
+            s_bullet,
+        )
+    )
+    story.append(
+        Paragraph(
+            "• <b>9-Page Scientific Dashboard (React + TypeScript):</b> Displays Prime vs Multiverse vs symmetric Difference maps "
+            "in familiar physical units (°C, hPa, mm/day, combined m/s wind vectors with airflow-toward convention, kg/m²) while "
+            "keeping wire payloads strictly contract-compliant. Includes synchronized 1.0×–3.0× zoom, D0 Init–D10 playback "
+            "controls (1×/2×/4×), 6-variable GridCellInspector, custom R1 JSON Scenario Lab, Regional Stress Explorer, CSV/PNG/JSON/PDF "
+            "exports, and WCAG 2 A/AA accessibility compliance (0 axe-core violations across all 9 pages).",
+            s_bullet,
+        )
+    )
+
+    story.append(Paragraph("6. Reproducibility, Offline Guarantee & Verification Summary", s_h2))
+    repro_tbl = Table(
+        [
+            ["Dimension", "Verified Status", "Evidence / Contract Guarantee"],
+            ["Offline Operation", "Verified Self-Contained", "DATABASE_URL='' puts DB in offline-disabled mode; 0 external API/archive reads."],
+            ["Serving & Latency", "Verified (< 120 ms)", "python serve.py --port 8000 (0.0.0.0); 50.2 ms eval / ~113 ms HTTP vs 5,000 ms SLA."],
+            ["Dependencies", "Clean Audit", "torch>=2.6.0 (fixes CVE-2025-32434), FastAPI, pg8000, numpy; 0 npm prod vulns."],
+            ["Checkpoints Preserved", "Verified SHA-256", "v4 (5773532a...), v3 (9be5ff49...), and incumbent (1eba8c5c...) untouched & switchable."],
+        ],
+        colWidths=[34 * mm, 38 * mm, 110 * mm],
+    )
+    repro_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), ink),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTNAME", (0, 1), (0, -1), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+                ("GRID", (0, 0), (-1, -1), 0.4, border),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+            ]
+        )
+    )
+    story.append(repro_tbl)
+
+    doc.build(story)
+    return target
 
 
 if __name__ == "__main__":
-    root = Path(__file__).resolve().parents[1]
-    out = root / "brief.pdf"
-    build_brief(out)
-    print(f"Generated {out} ({out.stat().st_size} bytes)")
+    p = build_brief()
+    print(f"Generated {p} ({p.stat().st_size} bytes)")

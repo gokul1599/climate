@@ -118,10 +118,12 @@ def _connect() -> _CompatConn:
     try:
         import psycopg
         from psycopg.rows import dict_row
+    except ImportError:
+        psycopg = None  # type: ignore[assignment]
+        dict_row = None  # type: ignore[assignment]
 
+    if psycopg is not None:
         return _CompatConn(psycopg.connect(url, connect_timeout=10, row_factory=dict_row), "psycopg")
-    except Exception:
-        pass
 
     import pg8000.dbapi
 
@@ -180,7 +182,7 @@ _SELECT_COLS = """
     id, created_at,
     COALESCE(NULLIF(name, ''), window_label || ' — ' || scenario) AS name,
     scenario, window_id, window_label, doy_sincos, steps, inference_ms,
-    COALESCE(model_version, 'MonsoonVerse-ClimResCNN') AS model_version,
+    COALESCE(model_version, 'MonsoonVerse-LocalResNet-v4') AS model_version,
     COALESCE(configuration, '{}'::jsonb) AS configuration,
     regional_summary, anomalies,
     COALESCE(notes, '') AS notes
@@ -197,7 +199,7 @@ def insert_simulation_run(
     regional_summary: list[dict[str, Any]],
     anomalies: list[dict[str, Any]] | None = None,
     name: str | None = None,
-    model_version: str = "MonsoonVerse-ClimResCNN",
+    model_version: str = "MonsoonVerse-LocalResNet-v4",
     configuration: dict[str, Any] | None = None,
     notes: str = "",
 ) -> dict[str, Any]:

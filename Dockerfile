@@ -10,8 +10,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install PyTorch CPU wheel and runtime dependencies
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 && \
+# Install PyTorch CPU wheel (>=2.6.0 avoids CVE-2025-32434) and runtime dependencies
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch>=2.6.0" && \
     pip install --no-cache-dir \
       "numpy>=1.26" \
       "scipy>=1.11" \

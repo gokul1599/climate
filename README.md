@@ -1,64 +1,80 @@
 # MonsoonVerse — Multiverse of Monsoon
 
-**India's Interactive Climate Digital Twin** for 10-day autoregressive weather forecasting, physical-unit perturbation experiments, and regional climate impact exploration.
+**MonsoonVerse** is a deterministic, CPU-executable, offline-reproducible digital twin of the Indian Monsoon built for Yugaantar Track 2. Starting from any 3-day atmospheric initial condition across India and surrounding seas (`3 × 6 × 32 × 36`, `6.5°N–37.5°N`, `65.5°E–100.5°E`, 1°×1°), it autoregressively forecasts up to `14` days ahead (`SCORE_STEPS = 10`) in ~50–120 ms CPU latency and simulates counterfactual physical perturbations (*Warm Bay of Bengal*, *Arabian Sea Monsoon Stall*, custom synoptic perturbations).
 
 ---
 
-## 1. Overview & Architecture
-MonsoonVerse learns spatiotemporal atmospheric dynamics from 17 years of daily ERA5-derived observations (`2005–2021`, `32 × 36` grid over `6.5°–37.5°N, 65.5°–100.5°E`) and serves deterministic 10-day forecasts over an offline, CPU-only FastAPI backend (`serve.py`) paired with an interactive React dashboard (`dashboard/`).
+## 1. Promoted Model & Benchmark Performance
 
-- **`data_pipeline/`**: NetCDF inspection, chronological split (`80%` train / `10`-day gap / `20%` validation), sliding-window construction (`3` input days), and static field extraction (`land_sea_mask`, `orography_m`).
-- **`ml/`**: Compact 2D Residual CNN (`MonsoonResCNN`, `32` hidden channels, `5` residual blocks, replicate padding, GroupNorm, SiLU) conditioned on training-only daily climatology (`28` input channels), trained with curriculum multi-step rollout (`h = 1 → 4 → 8`).
-- **`backend/` & `serve.py`**: FastAPI + Uvicorn server implementing `POST /health` and `POST /simulate` in physical units (`K`, `mm/day`, `m/s`, `m/s`, `Pa`, `kg/m²`).
-- **`evaluation/`**: Independent verification against persistence and training-only climatology at lead days 1, 4, and 8, heavy-rain CSI (`10 mm/day`), Day-8 spatial variance ratio, perturbation causality, and CPU latency.
-- **`impact/`**: Model-derived regional rainfall, temperature, moisture, and heavy-rain cell-day indicators.
-- **`dashboard/`**: React + TypeScript + Tailwind + Recharts UI connected live to `/health`, `/simulate`, and `/api/sample-windows`.
+Three model variants live side-by-side with instant runtime switching via `MONSOONVERSE_MODEL_VARIANT` (`local_resnet_v4` default):
 
-## 2. Dataset & Preprocessing
-- **Source**: `india_climate_train.nc` (`6,209` daily steps, `2005-01-01` to `2021-12-31`, `0` gaps, `0` NaNs/Infs; placed at `../official-kit/release/india_climate_train.nc` for training, excluded from inference repo).
-- **Dynamic Channels (exact order)**: `0: t2m` (`K`), `1: tp` (`mm/day`), `2: u10` (`m/s`), `3: v10` (`m/s`), `4: msl` (`Pa`), `5: tcwv` (`kg/m²`).
-- **Static & Climatology Assets**: `artifacts/static_fields.npz` (`land_sea_mask`, `orography_m`), `artifacts/stats.json`, and training-only `artifacts/climatology.npz` (`[366, 6, 32, 36]`).
+| Model / Variant | Role | Protocol A (`52` windows, `2020–2021` zero-leakage) Score (/70) | RMSE (/30) | Heavy-Rain CSI (/15) | Anti-Blur (/10) | Causality (/15) | `warm_ocean` / `monsoon_stall` | Checkpoint SHA-256 |
+|---|---|---:|---:|---:|---:|---:| :---: | --- |
+| **`MonsoonVerse-LocalResNet-v4`** (`seed=123`) | **Promoted Default** | **`65.56`** | `27.14` | `15.00` | `10.00` | `13.41` | `13/13` / `2/13` | `5773532aca4b9d59f335aa6e547f3f19ba6ff685ea028ac27f7e6d4d3edfa6f4` |
+| `MonsoonVerse-LocalResNet-v3` (`seed=42`) | Preserved Challenger | `64.49` | `26.65` | `15.00` | `10.00` | `12.84` | `10/13` / `1/13` | `9be5ff49724110b3be1483eaa130a6155dda30a96432f98bfbe1f917f62a0c3e` |
+| `MonsoonVerse-ClimResCNN` (`artifacts/model.pt`) | Preserved Incumbent | `39.87` | `13.53` | `3.51` | `10.00` | `12.84` | `11/13` / `0/13` | `1eba8c5c2f09aa83f98b071872296eae94c83bf255c48216874db00eeaf1b208` |
 
-## 3. Validation Results (`2018-08-18` to `2021-12-31`, `82` windows)
-- **Validity failures**: `0 / 82` (no NaNs/Infs, `tp >= 0`, `t2m` in `[-40°C, +60°C]`).
-- **CPU 10-day inference**: `73.5 ms` pure rollout mean (~`2.1 s` HTTP JSON roundtrip, well under `5,000 ms`).
-- **Day-1 Skill**: `Mean SS vs Best = +0.1564`; Heavy-rain CSI `0.4374` (vs `0.3841` persistence, `0.2576` climatology).
-- **Day-4 Skill (Hard Gate)**: `Mean SS vs Best = +0.0441`, `Mean SS vs Persist = +0.2363`; Heavy-rain CSI `0.3023` (vs `0.1897` persistence, `0.2702` climatology).
-- **Day-8 Skill**: `Mean SS vs Best = -0.0292`, `Mean SS vs Persist = +0.2410`; Heavy-rain CSI `0.2835`.
-- **Anti-blur**: `10.0 / 10.0` (Day-8 spatial variance ratio within `[0.40, 2.50]`).
-- **Perturbation Causality**: `13.13 / 15.0` (`warm_ocean` Day-1 near-box energy `99.85%` + propagates Days 4–8; `monsoon_stall` `99.93%` localized; `null` shock `0.00` std diff).
+- **Promoted Architecture (`LocalResNet-v4`):** `24` input channels (`18` normalized past 3 days × 6 physical channels + `2` static fields + `2` `doy_sincos` + `2` normalized lat/lon coordinates) → `Conv2d` stem (`64` ch) → `4× LocalResBlock(dilations=[1, 2, 4, 1], init_scale=0.25, replicate padding, no GroupNorm)` → delta head (`313,030` parameters).
+- **Two-Stage Autoregressive Training:** Stage 1 (1-step supervised) + Stage 2 (8-step differentiable rollout with `0.30 MSE + 0.70 Huber`, `2.05×` heavy-rain boost `>=10 mm/day`, spatial finite-difference gradient loss `0.14`, vorticity/divergence loss `0.08`, and spatial variance floor `0.10`, `min_ratio=0.72`).
+- **Offline CPU Inference:** Single deterministic rollout without any live network calls, `.nc` runtime reads, or training imports (`ml/local_resnet_v3/inference.py`), serving `/simulate` in ~50 ms offline / ~113 ms HTTP round-trip vs the 5,000 ms limit.
 
-## 4. Installation & Usage
+---
 
-### Python Environment
+## 2. Official R1 API Contract (`serve.py` / `backend/api.py`)
+
+- **`POST /health` & `GET /health`:** Returns `{"status": "ready", "model_name": "MonsoonVerse"}` once model weights and assets are loaded (`503` otherwise).
+- **`POST /simulate`:**
+  - Accepts `init_states` (`[3, 6, 32, 36]`), `doy_sincos` (`[2]`), `steps` (`int`, `1..14`, `SCORE_STEPS = 10`), and `perturbation` (`null | [6, 32, 36]`), in either nested JSON lists or compact `{"b64", "shape"}` float32 format (capped at `20 MB` request body).
+  - Channels (physical wire units): `t2m` (K), `tp` (mm/day, clamped from minor float jitter `[-1e-3, 0)` to `0.0`, rejected below `-1e-3`), `u10` (m/s), `v10` (m/s), `msl` (Pa), `tcwv` (kg/m²).
+  - Returns `rollout` (`[steps, 6, 32, 36]` JSON lists), `inference_ms`, plus product metrics (`regional_summary`, `anomalies`, `regional_indicators`).
+- **Variant Selection:** Set `MONSOONVERSE_MODEL_VARIANT` to `local_resnet_v4` (default), `local_resnet_v3`, or `incumbent`. Unknown values fail closed with `ValueError`.
+- **Optional Persistence (Neon PostgreSQL):** When `DATABASE_URL` or `NEON_DATABASE_URL` is configured, `/api/simulations` persists verified run summaries; when unset, all forecasting, exploration, charts, and downloads run **100% offline** in `"offline-disabled"` mode.
+
+---
+
+## 3. Interactive Product Dashboard (`dashboard/`)
+
+9-page responsive React + TypeScript application (`Overview`, `Scenario Lab`, `Spatial Analytics`, `Region Comparison`, `Impact Explorer`, `Model Performance`, `Saved Simulations`, `Data & Methodology`, `System Status`):
+- Scientific display conversions (`t2m` in `°C`, `msl` in `hPa`, combined wind speed + airflow-toward vector overlay, `tp` mm/day, `tcwv` kg/m²) while preserving exact SI/physical units on `/simulate`.
+- Side-by-side Prime vs Multiverse vs Difference comparison with identical Prime/Multiverse value ranges, symmetric zero-centered difference scale, synchronized zoom (`1.0×`–`3.0×`), playback timeline (`D0 Init` + `D1..D10`, `1×/2×/4×`), and interactive 6-variable `GridCellInspector`.
+- Custom R1 JSON scenario sandbox, Regional Monsoon Stress Explorer (heavy-rain exposure, persistent rain streaks, explicitly badged unvalidated apparent heat-stress proxy, strong-wind exposure), empirical out-of-sample residual bands (`p05`–`p95`), CSV/JSON/PNG/PDF exports, and WCAG 2 A/AA verified UI.
+
+---
+
+## 4. Quickstart (Reproducible Local & Offline Execution)
+
+### Backend Server
 ```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .\.venv\Scripts\activate
 pip install -r requirements.txt
-pip install monsoon_r1_kit-1.0.0-py3-none-any.whl
+python serve.py --port 8000        # Runs 100% offline with empty DATABASE_URL
 ```
 
-### Start the Offline CPU Inference Server
+### Verification Commands
 ```bash
-python serve.py --port 8000
+pytest tests -v                                    # Backend, ML contract, reliability suite
+python -m monsoon_r1.repo_scan .                   # Static anti-cheat & health audit
+python -m monsoon_r1.schema_validator http://127.0.0.1:8000
 ```
-- `POST /health` → `{"status": "ready", "model_name": "MonsoonVerse"}`
-- `POST /simulate` → `{"init_states": [3,6,32,36], "doy_sincos": [2], "steps": 10, "perturbation": null|[6,32,36]}`
 
-### Start the Dashboard
+### Frontend Dashboard
 ```bash
 cd dashboard
 npm install
-npm run dev
+npm run build                                      # TypeScript check + Vite bundle
+npm test                                           # Vitest component & unit suite
+npm run dev                                        # Serves UI (default proxy -> :8000)
 ```
 
-### Run Tests & Official Validators
+### Container Build
 ```bash
-pytest tests -v
-python -m monsoon_r1.schema_validator http://localhost:8000
-python -c "from monsoon_r1.repo_scan import scan; import json; print(json.dumps(scan('.'), indent=2))"
+docker build -t monsoonverse .
+docker run -p 8000:8000 --rm monsoonverse
 ```
 
-## 5. Known Limitations & Attribution
-- Coarse `1° × 1°` (~111 km) spatial resolution smooths local convective extremes and steep orographic gradients.
-- `t2m` (`-19.1%`) and `tcwv` (`-2.8%`) still trail climatology at Day 8; hidden post-`2023-01-10` judge windows are not available locally.
-- Impact Explorer indicators are model-derived scenario comparisons, **not** operational flood, crop-loss, or disaster predictions.
-- Technical Brief: [brief.pdf](brief.pdf). Code: MIT (`LICENSE`). Data: modified Copernicus ERA5 via WeatherBench 2, CC BY 4.0 (`NOTICE`).
+---
+
+## 5. Scientific Limitations
+
+See [docs/SCIENTIFIC_LIMITATIONS.md](file:///C:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/docs/SCIENTIFIC_LIMITATIONS.md) for deterministic vs probabilistic error-band limits, Day-8 synoptic smoothing, `monsoon_stall` Arabian Sea wind-shock damping across dry seasons (`2/13` vs `13/13` `warm_ocean`), and heat-stress proxy disclaimers.

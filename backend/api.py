@@ -20,9 +20,13 @@ from backend.db import (
     list_simulation_runs,
     update_simulation_run,
 )
-from backend.model_loader import get_model_info, load_predictor
+from backend.model_loader import get_model_info, load_predictor, required_asset_paths
 from backend.response_formatter import format_simulation_response
-from backend.validation import validate_rollout_output, validate_simulate_request
+from backend.validation import (
+    validate_rollout_output,
+    validate_save_simulation_payload,
+    validate_simulate_request,
+)
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 
@@ -53,6 +57,7 @@ _PREDICTOR = load_predictor()
 
 
 @app.post("/health")
+@app.get("/health")
 def health() -> dict[str, str]:
     if _PREDICTOR is None:
         raise HTTPException(status_code=503, detail="Model not loaded")
@@ -61,22 +66,47 @@ def health() -> dict[str, str]:
 
 @app.post("/simulate")
 async def simulate_endpoint(request: Request) -> dict[str, Any]:
+    if _PREDICTOR is None:
+        raise HTTPException(status_code=503, detail="Model not loaded")
     t0 = time.perf_counter()
+    from backend.validation import MAX_SIMULATE_BODY_BYTES
+
+    content_len = request.headers.get("content-length")
+    if content_len is not None:
+        try:
+            if int(content_len) > MAX_SIMULATE_BODY_BYTES:
+                raise HTTPException(status_code=413, detail="Request payload exceeds 20 MB limit")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header") from exc
+
     try:
-        body = await request.json()
+        raw_body = await request.body()
+        if len(raw_body) > MAX_SIMULATE_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="Request payload exceeds 20 MB limit")
+        body = json.loads(raw_body)
         init_states, doy_sincos, steps, perturbation = validate_simulate_request(body)
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Malformed request: {exc}") from exc
 
-    raw_out = _PREDICTOR.predict_rollout(
-        init_states=init_states,
-        doy_sincos=doy_sincos,
-        steps=steps,
-        perturbation=perturbation,
-    )
-    out = validate_rollout_output(raw_out, steps=steps)
+    try:
+        raw_out = _PREDICTOR.predict_rollout(
+            init_states=init_states,
+            doy_sincos=doy_sincos,
+            steps=steps,
+            perturbation=perturbation,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    try:
+        out = validate_rollout_output(raw_out, steps=steps)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail="Model produced an invalid rollout") from exc
+
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     return format_simulation_response(out, elapsed_ms)
 
@@ -141,12 +171,8 @@ def evaluation_data() -> dict[str, Any]:
 def system_status() -> dict[str, Any]:
     """Independent live health and asset diagnostics for the System Status dashboard page."""
     db_st = get_db_status()
-    art = ROOT_DIR / "artifacts"
-    assets_ok = all(
-        (art / fname).is_file()
-        for fname in ("model.pt", "stats.json", "static_fields.npz", "climatology.npz")
-    )
     info = get_model_info()
+    assets_ok = all(p.is_file() for p in required_asset_paths(info["active_variant"]))
     model_ready = _PREDICTOR is not None and assets_ok
     return {
         "fastapi": "operational",
@@ -201,23 +227,27 @@ async def save_simulation(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail="Neon DATABASE_URL not configured")
     try:
         body = await request.json()
+        validated = validate_save_simulation_payload(body)
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid simulation payload: {exc}") from exc
+
+    try:
+        model_version = validated["model_version"] or get_model_info()["model_name"]
         row = insert_simulation_run(
-            name=body.get("name"),
-            scenario=str(body["scenario"]),
-            window_id=int(body["window_id"]),
-            window_label=str(body["window_label"]),
-            doy_sincos=[float(x) for x in body["doy_sincos"]],
-            steps=int(body["steps"]),
-            inference_ms=float(body["inference_ms"]),
-            model_version=str(body.get("model_version", get_model_info()["model_name"])),
-            configuration=body.get("configuration"),
-            regional_summary=list(body["regional_summary"]),
-            anomalies=body.get("anomalies"),
-            notes=str(body.get("notes", "")),
+            name=validated["name"],
+            scenario=validated["scenario"],
+            window_id=validated["window_id"],
+            window_label=validated["window_label"],
+            doy_sincos=validated["doy_sincos"],
+            steps=validated["steps"],
+            inference_ms=validated["inference_ms"],
+            model_version=model_version,
+            configuration=validated["configuration"],
+            regional_summary=validated["regional_summary"],
+            anomalies=validated["anomalies"],
+            notes=validated["notes"],
         )
         return {"saved": True, "run": row}
-    except (KeyError, TypeError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid simulation payload: {exc}") from exc
     except Exception as exc:
         raise HTTPException(
             status_code=503, detail=f"Failed to persist simulation ({type(exc).__name__})"
