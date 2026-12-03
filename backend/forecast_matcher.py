@@ -92,6 +92,7 @@ def match_instant_synop_records(
 
         hour_iso = _normalize_utc_hour(fc.get("valid_time_utc"))
         if not hour_iso:
+            _reject("TEMPORAL_MISMATCH")
             continue
         loc_or_st = str(fc.get("location_key") or fc.get("station_id") or "")
         indep_key = (loc_or_st, hour_iso)
@@ -101,11 +102,25 @@ def match_instant_synop_records(
 
         ob = obs_by_key.get(indep_key)
         if not ob:
+            v_dt = datetime.fromisoformat(hour_iso)
+            _reject("AWAITING_VALID_TIME" if v_dt > datetime.now(timezone.utc) else "AWAITING_OBSERVATION")
             continue
 
         rep_int = ob.get("reporting_interval") or ObservationReportingInterval.UNKNOWN_REPORTING_INTERVAL.value
         if rep_int not in ELIGIBLE_INSTANT_INTERVALS:
             _reject("INCOMPATIBLE_INSTANT_REPORTING_INTERVAL")
+            continue
+
+        if str(ob.get("unit") or "").lower() != str(fc.get("unit") or "").lower():
+            _reject("UNIT_MISMATCH")
+            continue
+
+        if float(fc.get("grid_distance_km", 0.0)) > 35.0:
+            _reject("SPATIAL_MISMATCH")
+            continue
+
+        if str(ob.get("quality_flag", "")).lower() != "valid":
+            _reject("QUALITY_REJECTED")
             continue
 
         seen_independent.add(indep_key)
@@ -114,6 +129,7 @@ def match_instant_synop_records(
                 "station_id": ob.get("station_id", fc["station_id"]),
                 "location_key": loc_or_st,
                 "run_id": str(fc.get("run_id") or fc.get("init_time_utc") or ""),
+                "init_time_utc": str(fc.get("init_time_utc") or fc.get("run_id") or ""),
                 "lead_hours": int(fc.get("lead_hours", 0)),
                 "valid_date": hour_iso[:10],
                 "valid_time_utc": hour_iso,
@@ -223,9 +239,11 @@ def match_instant_synop_records(
         "matches_per_lead": {f"{k}h": len(v) for k, v in sorted(lead_groups.items())},
     }
     ver_res["rejected_breakdown"] = rejected_reasons
+    ver_res["excluded_counts"] = rejected_reasons
     ver_res["forecast_points_available"] = len(forecast_rows)
     ver_res["observation_points_available"] = len(observation_rows)
     ver_res["primary_cycle_used"] = primary_cycle
+    ver_res["matched_pairs"] = accepted_pairs
     ver_res["matched_pairs_sample"] = candidate_pairs[:25]
     return ver_res
 

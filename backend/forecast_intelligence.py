@@ -287,16 +287,29 @@ def compute_extended_verification_summary(
             }
             for reg, errs in sorted(by_region.items())
         }
+        all_errs = [e for errs in cluster_errors.values() for e in errs]
+        n_errs = len(all_errs)
+        n_cycles = len(cluster_errors)
+        overall_mae = round(sum(abs(e) for e in all_errs) / n_errs, 3) if n_errs > 0 else None
+        overall_rmse = round(math.sqrt(sum(e * e for e in all_errs) / n_errs), 3) if n_errs > 0 else None
+        overall_bias = round(sum(all_errs) / n_errs, 3) if n_errs > 0 else None
+        if n_errs < 20:
+            model_status = "INSUFFICIENT_SAMPLES"
+        elif n_errs < 120 or n_cycles < 30:
+            model_status = "EXPLORATORY"
+        else:
+            model_status = "VERIFIED"
+
         models_out.append(
             {
                 "model_id": mid,
-                "status": res.get("status"),
+                "status": model_status,
                 "matched_samples": res.get("matched_samples", 0),
-                "init_cycles": len(cluster_errors),
+                "init_cycles": n_cycles,
                 "stations": len(by_region),
-                "mae": res.get("mae"),
-                "rmse": res.get("rmse"),
-                "mean_bias": res.get("bias"),
+                "mae": res.get("mae") if res.get("mae") is not None else overall_mae,
+                "rmse": res.get("rmse") if res.get("rmse") is not None else overall_rmse,
+                "mean_bias": res.get("bias") if res.get("bias") is not None else overall_bias,
                 "correlation": res.get("correlation"),
                 "confidence_interval_mae": ci,
                 "by_lead": res.get("per_lead", {}),

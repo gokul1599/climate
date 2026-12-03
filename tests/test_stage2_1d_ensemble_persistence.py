@@ -42,7 +42,7 @@ def test_probabilistic_verification_suppresses_insufficient_data() -> None:
         mock_conn = mock_acq.return_value.__enter__.return_value
         mock_conn.fetch_all.return_value = fake_rows
         rep = get_probabilistic_verification_report(model_id="ecmwf-ifs-ens-0p25", variable="t2m")
-        assert rep["sufficiency_state"] == "INSUFFICIENT-DATA"
+        assert rep["sufficiency_state"] == "INSUFFICIENT_SAMPLES"
         assert rep["verified_pairs"] == 1
         assert rep["unique_init_cycles"] == 1
         assert rep["brier_score"] is None
@@ -102,3 +102,76 @@ def test_stage2_1d_ensemble_route_handlers() -> None:
     assert "summaries" in s and "probabilities" in s
     v = forecast_intelligence_ensemble_verification(model_id="ecmwf-ifs-ens-0p25", variable="t2m", location_key="all")
     assert "sufficiency_state" in v
+
+
+def test_matching_preserves_init_time_and_explicit_rejections() -> None:
+    from backend.forecast_matcher import match_instant_synop_records
+
+    fcst = [
+        # Valid match
+        {
+            "provider_id": "noaa-gfs", "model_id": "noaa-gfs-0p25", "cycle_label": "00z",
+            "init_time_utc": "2026-12-01T00:00:00+00:00", "lead_hours": 12,
+            "valid_time_utc": "2026-12-01T12:00:00+00:00", "location_key": "bengaluru",
+            "station_id": "VOBL", "grid_distance_km": 10.0, "variable": "t2m", "value": 24.5, "unit": "degC",
+        },
+        # Spatial mismatch (>35 km)
+        {
+            "provider_id": "noaa-gfs", "model_id": "noaa-gfs-0p25", "cycle_label": "00z",
+            "init_time_utc": "2026-12-01T00:00:00+00:00", "lead_hours": 12,
+            "valid_time_utc": "2026-12-01T12:00:00+00:00", "location_key": "chennai",
+            "station_id": "VOMM", "grid_distance_km": 42.0, "variable": "t2m", "value": 27.0, "unit": "degC",
+        },
+        # Non-top-of-hour temporal mismatch
+        {
+            "provider_id": "noaa-gfs", "model_id": "noaa-gfs-0p25", "cycle_label": "00z",
+            "init_time_utc": "2026-12-01T00:00:00+00:00", "lead_hours": 12,
+            "valid_time_utc": "2026-12-01T12:30:00+00:00", "location_key": "hyderabad",
+            "station_id": "VOHS", "grid_distance_km": 8.0, "variable": "t2m", "value": 25.0, "unit": "degC",
+        },
+    ]
+    obs = [
+        {
+            "location_key": "bengaluru", "station_id": "VOBL",
+            "observed_at_utc": "2026-12-01T12:00:00+00:00", "variable": "t2m",
+            "value": 24.0, "unit": "degC", "quality_flag": "valid",
+            "temporal_class": "observation", "reporting_interval": "UTC_INSTANT_SYNOP",
+            "maturity_status": "PROVISIONAL",
+        },
+        {
+            "location_key": "chennai", "station_id": "VOMM",
+            "observed_at_utc": "2026-12-01T12:00:00+00:00", "variable": "t2m",
+            "value": 27.2, "unit": "degC", "quality_flag": "valid",
+            "temporal_class": "observation", "reporting_interval": "UTC_INSTANT_SYNOP",
+            "maturity_status": "PROVISIONAL",
+        },
+    ]
+    res = match_instant_synop_records(fcst, obs, model_id="noaa-gfs-0p25", variable="t2m", primary_cycle="00z")
+    assert len(res["matched_pairs"]) == 1
+    assert res["matched_pairs"][0]["init_time_utc"] == "2026-12-01T00:00:00+00:00"
+    assert res["excluded_counts"]["SPATIAL_MISMATCH"] == 1
+    assert res["excluded_counts"]["TEMPORAL_MISMATCH"] == 1
+
+
+def test_ensemble_report_suppresses_scores_below_sufficiency_gate() -> None:
+    fake_rows = [
+        {
+            "init_time_utc": "2026-12-01T00:00:00+00:00",
+            "location_key": "bengaluru",
+            "lifecycle_state": "VERIFIED",
+            "observed_event": 0,
+            "brier_score": 0.05,
+            "crps": 0.4,
+        }
+    ]
+    with patch("backend.ensemble_engine.db.is_db_configured", return_value=True), patch(
+        "backend.ensemble_engine.db._acquire_connection"
+    ) as mock_acq:
+        mock_conn = mock_acq.return_value.__enter__.return_value
+        mock_conn.fetch_all.return_value = fake_rows
+        rep = get_probabilistic_verification_report(model_id="ecmwf-ifs-ens-0p25", variable="t2m")
+        assert rep["sufficiency_state"] == "INSUFFICIENT_SAMPLES"
+        assert rep["calibration_status"] == "DEFERRED"
+        assert rep["brier_score"] is None
+        assert rep["crps"] is None
+        assert rep["lifecycle_gates"]["min_sample_met"] is False

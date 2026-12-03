@@ -973,11 +973,12 @@ def verify_persisted_ensemble_cycles(*, model_id: str = "ecmwf-ifs-ens-0p25") ->
                     lifecycle = "AWAITING_VALID_TIME"
                     excl_reason = f"Forecast valid_time_utc ({vtime.isoformat()}) is in the future."
                 elif p["variable"] == "t2m":
+                    loc_aliases = ["delhi", "new_delhi"] if p["location_key"] in ("delhi", "new_delhi") else [p["location_key"]]
                     obs_row = conn.fetch_one(
                         """
                         SELECT provider_id, value, observed_at_utc
                         FROM weather_observations
-                        WHERE location_key = %s
+                        WHERE location_key = ANY(%s)
                           AND variable = 't2m'
                           AND quality_flag = 'valid'
                           AND reporting_interval = 'UTC_INSTANT_SYNOP'
@@ -985,7 +986,7 @@ def verify_persisted_ensemble_cycles(*, model_id: str = "ecmwf-ifs-ens-0p25") ->
                         ORDER BY abs(EXTRACT(EPOCH FROM (observed_at_utc - %s))) ASC
                         LIMIT 1
                         """,
-                        (p["location_key"], vtime - timedelta(minutes=60), vtime + timedelta(minutes=60), vtime),
+                        (loc_aliases, vtime - timedelta(minutes=60), vtime + timedelta(minutes=60), vtime),
                     )
                     if not obs_row or obs_row.get("value") is None:
                         lifecycle = "AWAITING_OBSERVATION"
@@ -1119,14 +1120,25 @@ def get_probabilistic_verification_report(
         "model_id": model_id,
         "variable": variable,
         "location_key": location_key,
-        "sufficiency_state": "VERIFIED" if sufficient else "INSUFFICIENT-DATA",
+        "sufficiency_state": "VERIFIED" if sufficient else "INSUFFICIENT_SAMPLES",
+        "calibration_status": "ELIGIBLE" if sufficient else "DEFERRED",
         "reason": (
             None
             if sufficient
-            else f"Verified pairs={len(verified)} (need >=120), unique_init_cycles={unique_cycles} (need >=30); metrics suppressed until sample sufficiency is met."
+            else f"Verified pairs={len(verified)} (need >=120), unique_init_cycles={unique_cycles} (need >=30); Brier/CRPS/calibration suppressed until sample sufficiency is met."
         ),
         "total_records": len(rows),
         "lifecycle_counts": dict(lifecycle_counts),
+        "lifecycle_gates": {
+            "forecasts_ingested": len(rows) > 0,
+            "forecasts_persisted": len(rows) > 0,
+            "reached_valid_time": (len(rows) - lifecycle_counts.get("AWAITING_VALID_TIME", 0)) > 0,
+            "observations_available": len(verified) > 0,
+            "matches_verified": len(verified),
+            "min_sample_met": sufficient,
+            "metric_eligible": sufficient,
+            "calibration_status": "ELIGIBLE" if sufficient else "DEFERRED",
+        },
         "verified_pairs": len(verified),
         "unique_init_cycles": unique_cycles,
         "unique_stations": unique_stations,

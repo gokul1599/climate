@@ -911,7 +911,7 @@ export const ForecastTrustCenterPage: React.FC<ForecastTrustCenterPageProps> = (
               <div className="rounded-lg border border-white/10 bg-[#080B0A]/65 p-3 space-y-1">
                 <div className="text-[#8BA89B]">Probabilistic Verification Lifecycle (Brier & CRPS)</div>
                 <div className="font-mono text-[11px] text-amber-300">
-                  Status: {String(s21dProbVerif?.sufficiency_state ?? 'INSUFFICIENT-DATA')} · Verified pairs: {String(s21dProbVerif?.verified_pairs ?? 0)}
+                  Status: {String(s21dProbVerif?.sufficiency_state ?? 'INSUFFICIENT_SAMPLES')} · Verified pairs: {String(s21dProbVerif?.verified_pairs ?? 0)} · Init cycles: {String(s21dProbVerif?.unique_init_cycles ?? 0)}/30 · Calibration: {String(s21dProbVerif?.calibration_status ?? 'DEFERRED')}
                 </div>
                 <div className="text-[11px] text-[#8BA89B]">
                   Brier: {s21dProbVerif?.brier_score !== null && s21dProbVerif?.brier_score !== undefined ? String(s21dProbVerif.brier_score) : 'Suppressed (<120 pairs / <30 cycles)'} · CRPS: {s21dProbVerif?.crps !== null && s21dProbVerif?.crps !== undefined ? String(s21dProbVerif.crps) : 'Suppressed'}
