@@ -6,6 +6,8 @@ from backend.api import evaluation_data, get_simulations, system_status
 def test_db_dormant_when_unconfigured(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("NEON_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_APP_URL", raising=False)
+    monkeypatch.delenv("NEON_APP_DATABASE_URL", raising=False)
     monkeypatch.setattr(db, "_ENV_LOADED", True)
     assert db.is_db_configured() is False
     st = db.get_db_status()
@@ -29,6 +31,8 @@ def test_evaluation_and_system_status_endpoints():
 def test_get_simulations_dormant_offline(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("NEON_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_APP_URL", raising=False)
+    monkeypatch.delenv("NEON_APP_DATABASE_URL", raising=False)
     monkeypatch.setattr(db, "_ENV_LOADED", True)
     res = get_simulations()
     assert res == {"enabled": False, "runs": [], "total": 0}

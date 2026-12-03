@@ -1,0 +1,86 @@
+name: MonsoonVerse CI
+
+on:
+  push:
+    branches:
+      - main
+      - release/**
+      - feature/**
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monsoonverse-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend & Contract Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Install Python CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.6.0"
+          pip install -r requirements.txt
+
+      - name: Syntax & serving import isolation check
+        run: |
+          python -m compileall -q backend ml data_pipeline evaluation impact db serve.py scripts
+          python -c "import sys, backend.api; assert 'xarray' not in sys.modules"
+
+      - name: Run pytest test suite (offline safe)
+        env:
+          MONSOONVERSE_ENV: test
+          DATABASE_URL: ""
+          REDIS_URL: ""
+        run: pytest tests -q
+
+      - name: Validate SQL schema & migration file syntax completeness
+        run: |
+          python -c "from pathlib import Path; up = Path('db/migrations/001_phase1_security_rls.sql').read_text(encoding='utf-8'); down = Path('db/migrations/001_phase1_security_rls_down.sql').read_text(encoding='utf-8'); up2 = Path('db/migrations/002_phase1_1_app_role_grants.sql').read_text(encoding='utf-8'); down2 = Path('db/migrations/002_phase1_1_app_role_grants_down.sql').read_text(encoding='utf-8'); active2 = '\n'.join(l for l in up2.splitlines() if not l.lstrip().startswith('--')); assert 'ENABLE ROW LEVEL SECURITY' in up and 'FORCE ROW LEVEL SECURITY' in up; assert 'DISABLE ROW LEVEL SECURITY' in down; assert 'monsoonverse_app' in active2 and 'NOBYPASSRLS' in active2 and 'PASSWORD' not in active2.upper(); assert 'REVOKE ALL' in down2"
+
+      - name: Verify preserved model checkpoint checksums
+        run: |
+          python -c "import hashlib; from pathlib import Path; expected = {'artifacts/local_resnet_v4/model.pt': '5773532aca4b9d59f335aa6e547f3f19ba6ff685ea028ac27f7e6d4d3edfa6f4', 'artifacts/local_resnet_v3/model.pt': '9be5ff49724110b3be1483eaa130a6155dda30a96432f98bfbe1f917f62a0c3e', 'artifacts/model.pt': '1eba8c5c2f09aa83f98b071872296eae94c83bf255c48216874db00eeaf1b208'}; [(_ for _ in ()).throw(AssertionError(f'{p}: {hashlib.sha256(Path(p).read_bytes()).hexdigest()}')) if hashlib.sha256(Path(p).read_bytes()).hexdigest() != d else None for p, d in expected.items()]"
+
+  frontend:
+    name: Frontend Typecheck, Unit Tests & Production Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install frontend dependencies cleanly
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Run Vitest unit & component tests
+        run: npm test -- --run
+
+      - name: Run production Vite build
+        run: npm run build

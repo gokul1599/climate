@@ -18,7 +18,12 @@ RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 
       "pandas>=2.1" \
       "fastapi>=0.110" \
       "uvicorn>=0.27" \
+      "pydantic>=2.0" \
+      "psycopg[binary]>=3.1" \
+      "psycopg-pool>=3.2" \
       "pg8000>=1.31" \
+      "PyJWT[crypto]>=2.9" \
+      "redis>=5.0" \
       "python-dotenv>=1.0" \
       "requests>=2.31" \
       "pytest>=8.0" \

@@ -1,0 +1,46 @@
+{
+  "executed_utc": "2026-11-27T04:22:06.648Z",
+  "checks": {
+    "aspect_ratio_preserved": true,
+    "aspect_info": {
+      "w": 738.65625,
+      "h": 648.8125,
+      "ratio": 1.1384741354397456,
+      "expected": 1.1384615384615384
+    },
+    "island_insets_present": true,
+    "state_ut_selection_works": true,
+    "focus_india_zoom": true,
+    "all_6_test_cities_pinned": true,
+    "city_true_coords_verified": true
+  },
+  "viewports": {
+    "desktop_large_1920x1080": {
+      "overflow_px": 0,
+      "svg_w": 781,
+      "svg_h": 686,
+      "ok": true
+    },
+    "tablet_landscape_1024x768": {
+      "overflow_px": 0,
+      "svg_w": 720,
+      "svg_h": 632,
+      "ok": true
+    },
+    "tablet_portrait_768x1024": {
+      "overflow_px": 0,
+      "svg_w": 688,
+      "svg_h": 604,
+      "ok": true
+    },
+    "mobile_portrait_390x844": {
+      "overflow_px": 0,
+      "svg_w": 326,
+      "svg_h": 286,
+      "ok": true
+    }
+  },
+  "console_errors": [],
+  "page_errors": [],
+  "failed_requests": []
+}

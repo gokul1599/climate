@@ -1,17 +1,30 @@
 import React from 'react';
 import {
   Activity,
+  AlertTriangle,
+  Anchor,
   BarChart3,
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Cloud,
   CloudRain,
+  Compass,
   Database,
   FlaskConical,
+  Globe,
   Globe2,
+  History,
+  Layers,
   LayoutDashboard,
   Map as MapIcon,
+  Radio,
   Settings,
+  Shield,
+  ShieldCheck,
+  Sprout,
+  Waves,
+  Wind,
   X,
 } from 'lucide-react';
 import { NavSection } from '../types/climate';
@@ -24,6 +37,19 @@ export interface NavItem {
 
 export const NAV_ITEMS: NavItem[] = [
   { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-4 w-4" /> },
+  { id: 'earth-twin', label: 'Earth Twin 2D', icon: <Globe className="h-4 w-4" /> },
+  { id: 'weather', label: 'Weather Intelligence', icon: <Cloud className="h-4 w-4" /> },
+  { id: 'trust', label: 'Forecast Trust Center', icon: <ShieldCheck className="h-4 w-4" /> },
+  { id: 'monsoon', label: 'Monsoon Intelligence', icon: <Compass className="h-4 w-4" /> },
+  { id: 'hazards', label: 'Extreme Events', icon: <AlertTriangle className="h-4 w-4" /> },
+  { id: 'hydrology', label: 'Hydrology & Water', icon: <Waves className="h-4 w-4" /> },
+  { id: 'soil', label: 'Soil Moisture', icon: <Layers className="h-4 w-4" /> },
+  { id: 'agriculture', label: 'Agriculture & Irrigation', icon: <Sprout className="h-4 w-4" /> },
+  { id: 'ocean', label: 'Ocean & Coastal', icon: <Anchor className="h-4 w-4" /> },
+  { id: 'air-quality', label: 'Air Quality', icon: <Wind className="h-4 w-4" /> },
+  { id: 'nowcast', label: 'Nowcasting', icon: <Radio className="h-4 w-4" /> },
+  { id: 'exposure', label: 'Impact & Exposure', icon: <Shield className="h-4 w-4" /> },
+  { id: 'historical', label: 'Historical Data', icon: <History className="h-4 w-4" /> },
   { id: 'forecast', label: 'Forecast Studio', icon: <MapIcon className="h-4 w-4" /> },
   { id: 'scenarios', label: 'Scenario Lab', icon: <FlaskConical className="h-4 w-4" /> },
   { id: 'impact', label: 'Impact Explorer', icon: <Globe2 className="h-4 w-4" /> },
@@ -54,17 +80,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
   modelName,
 }) => {
   const navContent = (
-    <div className="flex h-full flex-col justify-between bg-[#070d1b] border-r border-slate-800/90">
+    <div className="flex h-full flex-col justify-between border-r border-[rgba(220,228,223,0.12)] bg-[#0D1210]">
       <div>
-        <div className="flex items-center justify-between border-b border-slate-800/90 px-3 py-3.5">
+        <div className="flex items-center justify-between border-b border-[rgba(220,228,223,0.1)] px-3 py-3.5">
           <div className="flex items-center gap-2.5 overflow-hidden">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#C7F36B]/40 bg-[#C7F36B]/12 text-[#C7F36B]">
               <CloudRain className="h-4 w-4" aria-hidden="true" />
             </div>
             {!collapsed && (
               <div className="truncate">
-                <div className="text-sm font-bold tracking-tight text-white">MONSOONVERSE</div>
-                <div className="text-[10px] text-slate-400">Climate Digital Twin</div>
+                <div className="font-display text-sm font-bold tracking-tight text-[#DCE4DF]">
+                  MONSOONVERSE
+                </div>
+                <div className="text-[10px] text-[#AAB6AF]">Climate Digital Twin</div>
               </div>
             )}
           </div>
@@ -72,7 +100,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={onToggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="hidden rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200 lg:inline-flex"
+            className="hidden rounded-md p-1.5 text-[#AAB6AF] hover:bg-[rgba(220,228,223,0.08)] hover:text-[#DCE4DF] lg:inline-flex"
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </button>
@@ -80,7 +108,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={onCloseMobile}
             aria-label="Close navigation menu"
-            className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200 lg:hidden"
+            className="rounded-md p-1.5 text-[#AAB6AF] hover:bg-[rgba(220,228,223,0.08)] hover:text-[#DCE4DF] lg:hidden"
           >
             <X className="h-4 w-4" />
           </button>
@@ -99,10 +127,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 }}
                 aria-current={isActive ? 'page' : undefined}
                 title={collapsed ? item.label : undefined}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+                className={`flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
                   isActive
-                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
-                    : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 border border-transparent'
+                    ? 'border border-[#C7F36B]/40 bg-[#C7F36B]/12 text-[#C7F36B]'
+                    : 'border border-transparent text-[#AAB6AF] hover:bg-[rgba(220,228,223,0.06)] hover:text-[#DCE4DF]'
                 }`}
               >
                 <span className="shrink-0">{item.icon}</span>
@@ -114,11 +142,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {!collapsed && (
-        <div className="border-t border-slate-800/80 p-3 text-[11px] text-slate-400">
-          <div className="truncate font-medium text-slate-300">
+        <div className="border-t border-[rgba(220,228,223,0.1)] p-3 text-[11px] text-[#AAB6AF]">
+          <div className="truncate font-mono text-[11px] font-medium text-[#DCE4DF]">
             {modelName ?? 'Active model unavailable'}
           </div>
-          <div>ERA5 2005–2021 · 32×36 (1°×1°)</div>
+          <div className="mt-0.5 text-[10px] text-[#AAB6AF]/80">ERA5 2005–2021 · 32×36 (1°×1°)</div>
         </div>
       )}
     </div>
@@ -126,27 +154,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      <aside
-        className={`hidden shrink-0 lg:block transition-all ${
-          collapsed ? 'w-14' : 'w-56'
-        }`}
-      >
+      <aside className={`hidden shrink-0 lg:block ${collapsed ? 'w-14' : 'w-56'}`}>
         <div className="sticky top-0 h-screen">{navContent}</div>
       </aside>
 
       {mobileOpen && (
-        <div
-          className="fixed inset-0 z-50 flex lg:hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Mobile navigation drawer"
-        >
+        <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-black/70"
+            className="fixed inset-0 bg-black/75 backdrop-blur-sm"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative z-10 h-full w-64">{navContent}</div>
+          <div className="relative z-10 w-64">{navContent}</div>
         </div>
       )}
     </>

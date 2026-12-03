@@ -5,6 +5,7 @@ import {
   CustomPerturbationConfig,
   DisplayLayerKey,
   GridCellSelection,
+  LocationMapMarker,
   MapViewportState,
   RegionalIndicator,
   SampleWindow,
@@ -14,6 +15,10 @@ import {
 } from '../types/climate';
 import { buildPerturbation, REGIONS, SCENARIOS, validateExperimentJsonPayload } from '../services/api';
 import { getDisplayLayer, getStateFrameForDay } from '../utils/climateDisplay';
+import {
+  generateRollingForecastDates,
+  RollingForecastDay,
+} from '../utils/rollingTimeline';
 import { ForecastControls } from '../components/ForecastControls';
 import { ScenarioComparison } from '../components/ScenarioComparison';
 import { RegionalImpactTable } from '../components/RegionalImpactTable';
@@ -31,6 +36,7 @@ interface ScenarioLabPageProps {
   scenarioMeta: ScenarioMeta;
   onChangeScenario: (s: ScenarioKey) => void;
   dayIdx: number;
+  rollingDays?: RollingForecastDay[];
   onChangeDay: (d: number) => void;
   normalRollout: number[][][][] | null;
   perturbedRollout: number[][][][] | null;
@@ -58,6 +64,7 @@ interface ScenarioLabPageProps {
   onOpenSave: () => void;
   onOpenExport: () => void;
   chartRef?: React.RefObject<HTMLDivElement>;
+  locationMarkers?: LocationMapMarker[];
 }
 
 export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
@@ -70,6 +77,7 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
   scenarioMeta,
   onChangeScenario,
   dayIdx,
+  rollingDays,
   onChangeDay,
   normalRollout,
   perturbedRollout,
@@ -97,6 +105,7 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
   onOpenSave,
   onOpenExport,
   chartRef,
+  locationMarkers = [],
 }) => {
   const [jsonOpen, setJsonOpen] = useState(false);
   const [jsonText, setJsonText] = useState('');
@@ -162,37 +171,37 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
     simStatus === 'running'
       ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
       : simStatus === 'success'
-      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+      ? 'border-[#C7F36B]/45 bg-[#C7F36B]/15 text-[#D9FF89]'
       : simStatus === 'failed'
       ? 'border-rose-500/40 bg-rose-500/15 text-rose-200'
-      : 'border-slate-700 bg-slate-900 text-slate-300';
+      : 'border-white/15 bg-[#0D1210] text-[#AAB6AF]';
 
   return (
     <div className="space-y-6">
       <h2 className="sr-only">Scenario Simulation Lab Controls, Comparisons, and Impact Summary</h2>
 
       {/* Active Provenance & Run Mode Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/90 bg-navy-900/75 px-4 py-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2 text-slate-300">
-          <FlaskConical className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-          <span className="font-semibold text-white">Active Model:</span>
-          <span className="rounded bg-cyan-500/15 px-2 py-0.5 font-mono text-[11px] text-cyan-300">
+      <div className="mv-glass flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-[#AAB6AF]">
+          <FlaskConical className="h-4 w-4 text-[#C7F36B]" aria-hidden="true" />
+          <span className="font-semibold text-[#DCE4DF]">Active Model:</span>
+          <span className="rounded bg-[#C7F36B]/15 px-2 py-0.5 font-mono text-[11px] text-[#C7F36B]">
             {modelName ?? 'Active model unavailable'}
           </span>
           <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase ${statusBadgeStyle}`}>
             {simStatus}
           </span>
           {inferenceMs !== null && inferenceMs !== undefined && (
-            <span className="font-mono text-[11px] text-slate-400">
+            <span className="font-mono text-[11px] text-[#AAB6AF]">
               {inferenceMs.toFixed(1)} ms
             </span>
           )}
-          {simSourceNote && <span className="text-slate-400">· {simSourceNote}</span>}
+          {simSourceNote && <span className="text-[#AAB6AF]">· {simSourceNote}</span>}
         </div>
         <button
           type="button"
           onClick={() => setJsonOpen((o) => !o)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:border-cyan-500/50 hover:bg-slate-800"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-[#C7F36B] hover:border-[#C7F36B]/45 hover:bg-[#C7F36B]/10"
         >
           <FileJson className="h-3.5 w-3.5" aria-hidden="true" />
           {jsonOpen ? 'Hide Custom JSON Experiment' : 'Custom JSON Experiment Input'}
@@ -211,6 +220,7 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
         dayIdx={dayIdx}
         maxDayIdx={(normalRollout?.length ?? 10) - 1}
         allowD0={false}
+        rollingDays={rollingDays}
         onChangeDay={onChangeDay}
         loading={loading}
         reducedMotion={reducedMotion}
@@ -223,10 +233,10 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
       />
 
       {jsonOpen && (
-        <div className="space-y-3 rounded-xl border border-cyan-500/35 bg-navy-900/90 p-4 text-xs">
+        <div className="mv-glass-active space-y-3 rounded-xl p-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+              <h3 className="flex items-center gap-2 font-display text-sm font-semibold text-[#DCE4DF]">
                 Validated Custom R1 Experiment JSON
                 {isSyntheticTemplate && (
                   <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
@@ -234,7 +244,7 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
                   </span>
                 )}
               </h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-[#AAB6AF]">
                 Strict R1 contract: <code>init_states</code>, <code>doy_sincos</code>, integer{' '}
                 <code>steps (1..14)</code>, and <code>perturbation</code>. Executes live via{' '}
                 <code>POST /simulate</code>.
@@ -248,7 +258,7 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
               >
                 Load Synthetic Demo Template
               </button>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-[#DCE4DF] hover:border-white/25 hover:bg-white/10">
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                 Upload .json
                 <input type="file" accept=".json,application/json" onChange={handleFileUpload} className="hidden" />
@@ -257,7 +267,7 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
                 type="button"
                 onClick={handleValidateAndRunJson}
                 disabled={loading || !jsonText.trim()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#C7F36B] px-3.5 py-1.5 text-xs font-semibold text-[#080B0A] shadow-lime-soft hover:bg-[#D9FF89] disabled:opacity-50"
               >
                 <Play className="h-3.5 w-3.5" aria-hidden="true" />
                 Validate &amp; Run JSON
@@ -274,7 +284,7 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
               setIsSyntheticTemplate(false);
             }}
             placeholder='{"init_states": [[[...]]], "doy_sincos": [-0.3, -0.95], "steps": 10, "perturbation": null}'
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-[11px] text-slate-100 placeholder:text-slate-600"
+            className="w-full rounded-lg border border-white/15 bg-[#0D1210] p-3 font-mono text-[11px] text-[#DCE4DF] placeholder:text-[#9EB0A6]"
           />
 
           {jsonError && (
@@ -285,8 +295,8 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
           )}
 
           {validatedSummary && !jsonError && (
-            <div className="flex items-start gap-2 rounded-lg border border-emerald-500/35 bg-emerald-950/30 px-3 py-2 text-emerald-200">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+            <div className="flex items-start gap-2 rounded-lg border border-[#C7F36B]/35 bg-[#C7F36B]/10 px-3 py-2 text-[#D9FF89]">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#C7F36B]" aria-hidden="true" />
               <span>{validatedSummary}</span>
             </div>
           )}
@@ -302,11 +312,11 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
             {/* Left Panel: Scenario Presets, Definition Summary, Region Selector */}
             <aside
               aria-label="Scenario presets and configuration summary"
-              className="space-y-4 rounded-xl border border-slate-800/90 bg-navy-900/80 p-4 text-xs xl:col-span-3"
+              className="mv-glass space-y-4 rounded-xl p-4 text-xs xl:col-span-3"
             >
               <div>
-                <h3 className="text-sm font-semibold text-white">1. Scenario Presets</h3>
-                <p className="mt-0.5 text-[11px] text-slate-400">
+                <h3 className="font-display text-sm font-semibold text-[#DCE4DF]">1. Scenario Presets</h3>
+                <p className="mt-0.5 text-[11px] text-[#AAB6AF]">
                   Choose an official shock contract or build a custom regional perturbation.
                 </p>
               </div>
@@ -322,17 +332,17 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
                       onClick={() => onChangeScenario(s.key)}
                       className={`w-full rounded-lg border p-2.5 text-left transition ${
                         active
-                          ? 'border-cyan-500/60 bg-cyan-500/15 text-white'
-                          : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700'
+                          ? 'border-[#C7F36B]/55 bg-[#C7F36B]/12 text-[#DCE4DF]'
+                          : 'border-white/10 bg-[#0D1210]/80 text-[#AAB6AF] hover:border-white/20'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold">{s.label}</span>
-                        <span className="rounded border border-slate-700 px-1.5 py-0.5 text-[9px] uppercase text-slate-400">
+                        <span className="font-semibold text-[#DCE4DF]">{s.label}</span>
+                        <span className="rounded border border-white/15 px-1.5 py-0.5 text-[9px] uppercase text-[#AAB6AF]">
                           {s.badge}
                         </span>
                       </div>
-                      <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
+                      <p className="mt-1 text-[10px] leading-relaxed text-[#AAB6AF]">
                         {s.description}
                       </p>
                     </button>
@@ -340,18 +350,18 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
                 })}
               </div>
 
-              <div className="rounded-lg border border-slate-800 bg-slate-950/75 p-3 space-y-1.5">
+              <div className="rounded-lg border border-white/10 bg-[#0D1210]/85 p-3 space-y-1.5">
                 <div className="text-[11px] font-semibold text-amber-300">
                   Pre-Run Perturbation Summary
                 </div>
-                <div className="text-[11px] text-slate-300">
-                  Target Window: <span className="text-white">{windows[windowIdx]?.label ?? '—'}</span>
+                <div className="text-[11px] text-[#AAB6AF]">
+                  Target Window: <span className="text-[#DCE4DF]">{windows[windowIdx]?.label ?? '—'}</span>
                 </div>
-                <div className="text-[11px] text-slate-300">
-                  Horizon: <span className="text-white">10 Forecast Days</span> (Day {safeDay + 1} viewed)
+                <div className="text-[11px] text-[#AAB6AF]">
+                  Horizon: <span className="text-[#DCE4DF]">10 Forecast Days</span> (Day {safeDay + 1} viewed)
                 </div>
-                <div className="text-[11px] text-slate-300">
-                  Focus Layer: <span className="text-cyan-300">{layer.label} ({layer.unit})</span>
+                <div className="text-[11px] text-[#AAB6AF]">
+                  Focus Layer: <span className="text-[#C7F36B]">{layer.label} ({layer.unit})</span>
                 </div>
                 {scenarioMeta.box && (
                   <div className="font-mono text-[10px] text-amber-200/90">
@@ -361,7 +371,7 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-slate-400">Region Highlight</div>
+                <div className="text-[11px] font-medium text-[#AAB6AF]">Region Highlight</div>
                 <div className="flex flex-wrap gap-1.5">
                   {REGIONS.map((r) => (
                     <button
@@ -370,8 +380,8 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
                       onClick={() => onSelectRegion(r.name)}
                       className={`rounded-md border px-2 py-1 text-[10px] transition ${
                         selectedRegion === r.name
-                          ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200'
-                          : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                          ? 'border-[#C7F36B]/55 bg-[#C7F36B]/15 text-[#D9FF89]'
+                          : 'border-white/10 bg-[#0D1210] text-[#AAB6AF] hover:text-[#DCE4DF]'
                       }`}
                     >
                       {r.name}
@@ -387,6 +397,11 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
                 normalRollout={normalRollout}
                 perturbedRollout={perturbedRollout}
                 dayIdx={dayIdx}
+                rollingDays={
+                  rollingDays && rollingDays.length >= normalRollout.length
+                    ? rollingDays
+                    : generateRollingForecastDates(new Date(), normalRollout.length)
+                }
                 onChangeDay={onChangeDay}
                 layer={layer}
                 scenario={scenarioMeta}
@@ -396,6 +411,7 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
                 loading={loading}
                 selectedCell={selectedCell}
                 onSelectCell={(c) => onSelectCell(c)}
+                locationMarkers={locationMarkers}
                 regionBox={activeRegionBox}
                 viewport={viewport}
                 onChangeViewport={onChangeViewport}
@@ -408,16 +424,16 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
             {/* Right Panel: Comparison Metrics, Regional Delta Digest & Actions */}
             <aside
               aria-label="Scenario comparison metrics"
-              className="space-y-4 rounded-xl border border-slate-800/90 bg-navy-900/80 p-4 text-xs xl:col-span-3"
+              className="mv-glass space-y-4 rounded-xl p-4 text-xs xl:col-span-3"
             >
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-white">3. Comparison Metrics</h3>
+                <h3 className="font-display text-sm font-semibold text-[#DCE4DF]">3. Comparison Metrics</h3>
                 {dbConnected && (
                   <button
                     type="button"
                     onClick={onOpenSave}
                     disabled={loading}
-                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded-md border border-[#C7F36B]/45 bg-[#C7F36B]/15 px-2 py-1 text-[10px] font-medium text-[#D9FF89] hover:bg-[#C7F36B]/25 disabled:opacity-40"
                   >
                     <Save className="h-3 w-3" aria-hidden="true" />
                     Save
@@ -425,7 +441,7 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
                 )}
               </div>
 
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-[#AAB6AF]">
                 10-day regional deltas (Multiverse − Prime) derived from live rollout output.
               </p>
 
@@ -439,18 +455,18 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
                       onClick={() => onSelectRegion(ind.region)}
                       className={`w-full rounded-lg border p-2.5 text-left transition ${
                         isSel
-                          ? 'border-emerald-400/50 bg-emerald-500/10'
-                          : 'border-slate-800 bg-slate-950/65 hover:border-slate-700'
+                          ? 'border-[#C7F36B]/55 bg-[#C7F36B]/10'
+                          : 'border-white/10 bg-[#0D1210]/80 hover:border-white/20'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-slate-100">{ind.region}</span>
-                        <span className="font-mono text-[10px] text-slate-400">
+                        <span className="font-medium text-[#DCE4DF]">{ind.region}</span>
+                        <span className="font-mono text-[10px] text-[#9EB0A6]">
                           {ind.gridCells} cells
                         </span>
                       </div>
                       <div className="mt-1 grid grid-cols-3 gap-1 font-mono text-[10px]">
-                        <span className={ind.deltaTp >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                        <span className={ind.deltaTp >= 0 ? 'text-[#C7F36B]' : 'text-rose-300'}>
                           Δtp: {ind.deltaTp >= 0 ? '+' : ''}
                           {ind.deltaTp.toFixed(2)}
                         </span>
@@ -458,7 +474,7 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
                           ΔT: {ind.deltaT2m >= 0 ? '+' : ''}
                           {ind.deltaT2m.toFixed(2)}°C
                         </span>
-                        <span className="text-cyan-300">
+                        <span className="text-[#DCE4DF]">
                           Δ|V|: {ind.deltaWind >= 0 ? '+' : ''}
                           {ind.deltaWind.toFixed(2)}
                         </span>
@@ -469,11 +485,11 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
               </div>
 
               {selectedCell && primeState && (
-                <div className="rounded-lg border border-cyan-500/35 bg-slate-950/80 p-3 text-[11px]">
-                  <div className="font-semibold text-cyan-200">
+                <div className="rounded-lg border border-[#C7F36B]/35 bg-[#0D1210]/90 p-3 text-[11px]">
+                  <div className="font-semibold text-[#C7F36B]">
                     Cell ({selectedCell.lat.toFixed(1)}°N, {selectedCell.lon.toFixed(1)}°E)
                   </div>
-                  <p className="mt-0.5 text-slate-400">
+                  <p className="mt-0.5 text-[#AAB6AF]">
                     Inspect full 6-channel values &amp; wind vectors below.
                   </p>
                 </div>
@@ -485,9 +501,15 @@ export const ScenarioLabPage: React.FC<ScenarioLabPageProps> = ({
             selectedCell={selectedCell}
             selectedRegion={selectedRegion}
             dayIdx={safeDay}
+            rollingDays={
+              rollingDays && rollingDays.length >= normalRollout.length
+                ? rollingDays
+                : generateRollingForecastDates(new Date(), normalRollout.length)
+            }
             activeState3d={pertState ?? primeState}
             baselineState3d={pertState ? primeState : null}
             scenarioLabel={pertState ? scenarioMeta.label : 'Prime'}
+            locationMarkers={locationMarkers}
             onClearCell={() => onSelectCell(null)}
             onReturnToRegion={() => onSelectCell(null)}
           />

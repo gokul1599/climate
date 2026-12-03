@@ -31,6 +31,7 @@ import {
 import {
   DisplayLayerKey,
   GridCellSelection,
+  LocationMapMarker,
   MapViewportState,
   NavSection,
   RegionalIndicator,
@@ -55,15 +56,23 @@ import {
 import { ForecastMap } from '../components/ForecastMap';
 import { ForecastPlaybackControls } from '../components/ForecastPlaybackControls';
 import { GridCellInspector } from '../components/GridCellInspector';
+import { AnimatedNumber } from '../components/AnimatedNumber';
 import { MetricCard } from '../components/MetricCard';
 import { EmptyState } from '../components/EmptyState';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
+import {
+  formatRollingHorizonRange,
+  generateRollingForecastDates,
+  getRollingDayForIndex,
+  RollingForecastDay,
+} from '../utils/rollingTimeline';
 
 interface OverviewPageProps {
   normalRollout: number[][][][] | null;
   perturbedRollout: number[][][][] | null;
   activeWindow: SampleWindow | null;
   dayIdx: number;
+  rollingDays?: RollingForecastDay[];
   onChangeDay: (d: number) => void;
   layerKey: DisplayLayerKey;
   onChangeLayer: (k: DisplayLayerKey) => void;
@@ -88,6 +97,7 @@ interface OverviewPageProps {
   showGridLines: boolean;
   onRunNew: () => void;
   onNavigate: (sec: NavSection) => void;
+  locationMarkers?: LocationMapMarker[];
 }
 
 export const OverviewPage: React.FC<OverviewPageProps> = ({
@@ -95,6 +105,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   perturbedRollout,
   activeWindow,
   dayIdx,
+  rollingDays,
   onChangeDay,
   layerKey,
   onChangeLayer,
@@ -119,6 +130,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   showGridLines,
   onRunNew,
   onNavigate,
+  locationMarkers = [],
 }) => {
   const [mapMode, setMapMode] = useState<'normal' | 'perturbed' | 'difference'>('normal');
   const [overviewScope, setOverviewScope] = useState<'india' | 'region'>('india');
@@ -181,30 +193,42 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       ? extractWindVectors(activeState3d, 3)
       : null;
 
+  const effectiveDays =
+    rollingDays && rollingDays.length >= (normalRollout?.length ?? 10)
+      ? rollingDays
+      : generateRollingForecastDates(new Date(), normalRollout?.length ?? 10);
+  const horizonRange = formatRollingHorizonRange(effectiveDays);
+  const activeRollingDay =
+    safeFrameDay >= 0 ? getRollingDayForIndex(effectiveDays, safeFrameDay) : null;
+
   const trendSeries = normalRollout
-    ? computeDomainDaySeries(normalRollout, perturbedRollout, layer.key)
+    ? computeDomainDaySeries(normalRollout, perturbedRollout, layer.key, effectiveDays)
     : [];
 
   const horizonLabel =
-    safeFrameDay < 0 ? 'D0 Input State (Unperturbed)' : `Forecast Day ${safeFrameDay + 1} of ${normalRollout?.length ?? 10}`;
+    safeFrameDay < 0
+      ? 'D0 Input State (Unperturbed)'
+      : activeRollingDay
+        ? `Forecast Day ${safeFrameDay + 1} of ${normalRollout?.length ?? 10} · ${activeRollingDay.shortDate}`
+        : `Forecast Day ${safeFrameDay + 1} of ${normalRollout?.length ?? 10}`;
 
   return (
     <div className="space-y-6">
-      {/* Hero Banner with Spec Identity & Working Quick Actions */}
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800/90 bg-gradient-to-r from-[#0b1426] to-[#0f1d36] p-5">
+      {/* Hero Banner with Ink Black × Silverglass × Lime Identity */}
+      <section className="mv-glass flex flex-wrap items-center justify-between gap-4 rounded-xl p-5 sm:p-6">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-widest text-cyan-400">
+            <span className="font-display text-[11px] font-bold uppercase tracking-widest text-[#C7F36B]">
               MONSOONVERSE
             </span>
-            <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 font-mono text-[10px] text-cyan-200">
+            <span className="rounded-full border border-[#C7F36B]/35 bg-[#C7F36B]/10 px-2.5 py-0.5 font-mono text-[10px] text-[#C7F36B]">
               Active Model: {modelName ?? 'Unavailable'}
             </span>
           </div>
-          <h2 className="text-lg font-bold tracking-tight text-white sm:text-xl">
+          <h2 className="font-display text-lg font-bold tracking-tight text-[#DCE4DF] sm:text-2xl">
             One atmosphere. Multiple possible futures.
           </h2>
-          <p className="max-w-2xl text-xs text-slate-300 sm:text-sm">
+          <p className="max-w-2xl text-xs text-[#AAB6AF] sm:text-sm">
             An AI-powered digital twin of India&apos;s atmosphere. Explore forecasts and simulate
             alternate weather scenarios generated live on CPU from 3-day ERA5 initial states.
           </p>
@@ -215,7 +239,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             type="button"
             onClick={onRunNew}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#C7F36B] px-3.5 py-2 text-xs font-semibold text-[#080B0A] transition hover:bg-[#D9FF89] disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5" aria-hidden="true" />
             {loading ? 'Running Simulation...' : 'Run New Simulation'}
@@ -223,44 +247,44 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('forecast')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[rgba(220,228,223,0.16)] bg-[#111815] px-3 py-2 text-xs font-medium text-[#DCE4DF] hover:border-[#C7F36B]/45 hover:bg-[rgba(220,228,223,0.08)]"
           >
-            <MapIcon className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+            <MapIcon className="h-3.5 w-3.5 text-[#C7F36B]" aria-hidden="true" />
             Explore Forecast
           </button>
           <button
             type="button"
             onClick={() => onNavigate('scenarios')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[rgba(220,228,223,0.16)] bg-[#111815] px-3 py-2 text-xs font-medium text-[#DCE4DF] hover:border-[#C7F36B]/45 hover:bg-[rgba(220,228,223,0.08)]"
           >
-            <FlaskConical className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+            <FlaskConical className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
             Create Alternate Scenario
           </button>
           <button
             type="button"
             onClick={() => onNavigate('performance')}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[rgba(220,228,223,0.16)] bg-[#111815] px-3 py-2 text-xs font-medium text-[#DCE4DF] hover:border-[#C7F36B]/45 hover:bg-[rgba(220,228,223,0.08)]"
           >
-            <BarChart3 className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+            <BarChart3 className="h-3.5 w-3.5 text-[#C7F36B]" aria-hidden="true" />
             Scientific Validation
           </button>
         </div>
       </section>
 
-      {/* Priority 1: Live Model-Derived Atmospheric Weather Summary Cards */}
+      {/* Priority 1: Interactive Model-Derived Atmospheric Weather Summary Cards */}
       <section aria-label="Live Model-Derived Atmospheric Summary" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold text-white">
+            <h3 className="font-display text-sm font-semibold text-[#DCE4DF]">
               Atmospheric Weather Summary ({horizonLabel})
             </h3>
-            <span className="rounded border border-slate-800 bg-slate-900 px-2 py-0.5 text-[10px] text-cyan-300">
+            <span className="rounded border border-[rgba(220,228,223,0.16)] bg-[#111815] px-2 py-0.5 text-[10px] text-[#C7F36B]">
               {activeMode === 'perturbed' ? `Multiverse (${scenarioMeta.label})` : 'Prime Baseline'}
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+            <div className="inline-flex rounded-lg border border-[rgba(220,228,223,0.14)] bg-[#080B0A] p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => {
@@ -269,8 +293,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 }}
                 className={`rounded-md px-2.5 py-1 ${
                   overviewScope === 'india' && !selectedCell
-                    ? 'bg-cyan-500/20 text-cyan-200'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[#C7F36B]/18 text-[#C7F36B]'
+                    : 'text-[#AAB6AF] hover:text-[#DCE4DF]'
                 }`}
               >
                 India Grid Mean
@@ -283,8 +307,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 }}
                 className={`rounded-md px-2.5 py-1 ${
                   overviewScope === 'region' && !selectedCell
-                    ? 'bg-emerald-500/20 text-emerald-200'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[#C7F36B]/18 text-[#C7F36B]'
+                    : 'text-[#AAB6AF] hover:text-[#DCE4DF]'
                 }`}
               >
                 Selected Region
@@ -298,7 +322,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   onSelectCell(null);
                   onSelectRegion(e.target.value);
                 }}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-200"
+                className="rounded-lg border border-[rgba(220,228,223,0.16)] bg-[#080B0A] px-2.5 py-1 text-[11px] text-[#DCE4DF]"
               >
                 {REGIONS.map((r) => (
                   <option key={r.name} value={r.name}>
@@ -316,30 +340,38 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <MetricCard
               label={`Temperature · ${horizonLabel}`}
-              value={`${atmosphericSummary.temperatureC.toFixed(1)} °C`}
+              value={<><AnimatedNumber value={atmosphericSummary.temperatureC} decimals={1} reducedMotion={reducedMotion} /> °C</>}
               sublabel={`${atmosphericSummary.scopeLabel} · Spatial Max ${atmosphericSummary.temperatureMaxC.toFixed(1)} °C`}
               accent="amber"
+              active={layerKey === 't2m'}
+              onClick={() => onChangeLayer('t2m')}
               icon={<Thermometer className="h-4 w-4" aria-hidden="true" />}
             />
             <MetricCard
               label={`Daily Rainfall · ${horizonLabel}`}
-              value={`${atmosphericSummary.rainfallMmDay.toFixed(2)} mm/day`}
+              value={<><AnimatedNumber value={atmosphericSummary.rainfallMmDay} decimals={2} reducedMotion={reducedMotion} /> mm/day</>}
               sublabel={`${interpretRainCategory(atmosphericSummary.rainfallMmDay)} · Peak ${atmosphericSummary.rainfallMaxMmDay.toFixed(1)} mm/d (${atmosphericSummary.heavyRainCells} heavy cells)`}
-              accent="cyan"
+              accent="lime"
+              active={layerKey === 'tp'}
+              onClick={() => onChangeLayer('tp')}
               icon={<CloudRain className="h-4 w-4" aria-hidden="true" />}
             />
             <MetricCard
               label={`10m Wind Speed · ${horizonLabel}`}
-              value={`${atmosphericSummary.windSpeedMs.toFixed(1)} m/s`}
+              value={<><AnimatedNumber value={atmosphericSummary.windSpeedMs} decimals={1} reducedMotion={reducedMotion} /> m/s</>}
               sublabel={`${interpretWindCategory(atmosphericSummary.windSpeedMs)} · Toward ${atmosphericSummary.windCompassToward} (${atmosphericSummary.windDirectionDeg.toFixed(0)}°, max ${atmosphericSummary.windMaxMs.toFixed(1)} m/s)`}
-              accent="emerald"
+              accent="silver"
+              active={layerKey === 'wind'}
+              onClick={() => onChangeLayer('wind')}
               icon={<Wind className="h-4 w-4" aria-hidden="true" />}
             />
             <MetricCard
               label={`Atmospheric Moisture · ${horizonLabel}`}
-              value={`${atmosphericSummary.moistureKgM2.toFixed(1)} kg/m²`}
+              value={<><AnimatedNumber value={atmosphericSummary.moistureKgM2} decimals={1} reducedMotion={reducedMotion} /> kg/m²</>}
               sublabel={`${atmosphericSummary.scopeLabel} · Mean MSL ${atmosphericSummary.pressureHpa.toFixed(1)} hPa`}
-              accent="cyan"
+              accent="lime"
+              active={layerKey === 'tcwv'}
+              onClick={() => onChangeLayer('tcwv')}
               icon={<Droplets className="h-4 w-4" aria-hidden="true" />}
             />
           </div>
@@ -360,31 +392,34 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           label="Backend & Model"
           value={backendHealthy ? 'Ready' : backendHealthy === false ? 'Offline' : 'Checking'}
           sublabel={modelName ?? 'Fetching status...'}
-          accent={backendHealthy ? 'emerald' : 'rose'}
+          accent={backendHealthy ? 'lime' : 'rose'}
           icon={<Activity className="h-3.5 w-3.5" aria-hidden="true" />}
         />
         <MetricCard
           label="CPU Inference"
           value={inferenceMs !== null ? `${inferenceMs.toFixed(1)} ms` : '—'}
           sublabel={`Status: ${simStatus}`}
-          accent="emerald"
+          accent="lime"
           icon={<Compass className="h-3.5 w-3.5" aria-hidden="true" />}
         />
         <MetricCard
           label="Forecast Horizon"
           value="10 Days"
-          sublabel="D0 input + D1–D10 rollout"
+          sublabel={horizonRange}
+          accent="silver"
         />
         <MetricCard
           label="Spatial Grid"
           value="32 × 36"
           sublabel="1°×1° India domain"
+          accent="silver"
           icon={<Grid className="h-3.5 w-3.5" aria-hidden="true" />}
         />
         <MetricCard
           label="Variables"
           value="6 + Wind"
           sublabel="°C, mm/d, m/s, hPa, kg/m²"
+          accent="silver"
           icon={<Layers className="h-3.5 w-3.5" aria-hidden="true" />}
         />
         <MetricCard
@@ -402,14 +437,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       ) : activeGrid ? (
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
           <div className="space-y-3 xl:col-span-2">
-            <div className="space-y-3 rounded-xl border border-slate-800 bg-navy-900/70 p-3 text-xs">
+            <div className="mv-panel space-y-3 rounded-xl p-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <select
                     value={layerKey}
                     onChange={(e) => onChangeLayer(e.target.value as DisplayLayerKey)}
                     aria-label="Overview climate layer"
-                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                    className="rounded-lg border border-[rgba(220,228,223,0.16)] bg-[#080B0A] px-2.5 py-1.5 text-xs text-[#DCE4DF]"
                   >
                     {DISPLAY_LAYERS.map((l) => (
                       <option key={l.key} value={l.key}>
@@ -423,7 +458,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     disabled={loading}
                     onChange={(e) => onChangeScenario(e.target.value as ScenarioKey)}
                     aria-label="Overview scenario"
-                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 disabled:opacity-50"
+                    className="rounded-lg border border-[rgba(220,228,223,0.16)] bg-[#080B0A] px-2.5 py-1.5 text-xs text-[#DCE4DF] disabled:opacity-50"
                   >
                     {SCENARIOS.map((s) => (
                       <option key={s.key} value={s.key}>
@@ -433,7 +468,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   </select>
                 </div>
 
-                <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5">
+                <div className="inline-flex rounded-lg border border-[rgba(220,228,223,0.14)] bg-[#080B0A] p-0.5">
                   {(['normal', 'perturbed', 'difference'] as const).map((m) => (
                     <button
                       key={m}
@@ -442,8 +477,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       onClick={() => setMapMode(m)}
                       className={`rounded-md px-2.5 py-1 text-[11px] font-medium capitalize transition ${
                         activeMode === m
-                          ? 'bg-cyan-500/20 text-cyan-300'
-                          : 'text-slate-400 hover:text-slate-200 disabled:opacity-35'
+                          ? 'bg-[#C7F36B]/20 text-[#C7F36B]'
+                          : 'text-[#AAB6AF] hover:text-[#DCE4DF] disabled:opacity-35'
                       }`}
                     >
                       {m === 'normal' ? 'Prime' : m === 'perturbed' ? 'Multiverse' : 'Difference'}
@@ -456,6 +491,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 dayIdx={dayIdx}
                 maxDayIdx={(normalRollout?.length ?? 10) - 1}
                 allowD0={Boolean(activeWindow)}
+                rollingDays={effectiveDays}
                 onChangeDay={onChangeDay}
                 isSimulating={loading}
                 reducedMotion={reducedMotion}
@@ -464,7 +500,13 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </div>
 
             <ForecastMap
-              title={`India Regional Grid — ${safeFrameDay < 0 ? 'D0 Input' : `Day ${safeFrameDay + 1}`} (${layer.label})`}
+              title={`India Regional Grid — ${
+                safeFrameDay < 0
+                  ? 'D0 Input'
+                  : activeRollingDay
+                    ? `Day ${safeFrameDay + 1} (${activeRollingDay.shortDate})`
+                    : `Day ${safeFrameDay + 1}`
+              } (${layer.label})`}
               subtitle={`View: ${activeMode === 'normal' ? 'Prime' : activeMode === 'perturbed' ? 'Multiverse' : 'Difference (Multiverse − Prime)'} · Scenario: ${scenarioMeta.label}`}
               grid={activeGrid}
               unit={layer.unit}
@@ -479,6 +521,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               regionBox={regionBox}
               selectedCell={selectedCell}
               onSelectCell={(c) => onSelectCell(c)}
+              locationMarkers={locationMarkers}
               showGeoOverlay={showGeoOverlay}
               showGridLines={showGridLines}
             />
@@ -488,9 +531,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 selectedCell={selectedCell}
                 selectedRegion={selectedRegion}
                 dayIdx={safeFrameDay}
+                rollingDays={effectiveDays}
                 activeState3d={activeState3d}
                 baselineState3d={activeMode === 'perturbed' ? primeState3d : null}
                 scenarioLabel={activeMode === 'perturbed' ? scenarioMeta.label : 'Prime'}
+                locationMarkers={locationMarkers}
                 onClearCell={() => onSelectCell(null)}
               />
             )}
@@ -498,15 +543,15 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
           {/* Right Column Previews */}
           <div className="space-y-4">
-            <div className="rounded-xl border border-slate-800/90 bg-navy-900/80 p-4">
+            <div className="mv-glass rounded-xl p-4">
               <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-slate-100">
-                  10-Day Domain Trend ({layer.shortLabel}, {layer.unit})
+                <h3 className="font-display text-xs font-semibold text-[#DCE4DF]">
+                  {horizonRange} Domain Trend ({layer.shortLabel}, {layer.unit})
                 </h3>
                 <button
                   type="button"
                   onClick={() => onNavigate('forecast')}
-                  className="text-[11px] text-cyan-400 hover:underline"
+                  className="text-[11px] text-[#C7F36B] hover:underline"
                 >
                   Open Studio →
                 </button>
@@ -514,17 +559,17 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               <div className="h-44 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={trendSeries}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                    <XAxis dataKey="day" stroke="#94a3b8" fontSize={10} />
-                    <YAxis stroke="#94a3b8" fontSize={10} domain={['auto', 'auto']} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(220,228,223,0.12)" />
+                    <XAxis dataKey="label" stroke="#AAB6AF" fontSize={10} />
+                    <YAxis stroke="#AAB6AF" fontSize={10} domain={['auto', 'auto']} />
                     <Tooltip
-                      contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', fontSize: 11 }}
+                      contentStyle={{ backgroundColor: '#111815', borderColor: 'rgba(220,228,223,0.2)', color: '#DCE4DF', fontSize: 11 }}
                     />
                     <Line
                       type="monotone"
                       dataKey="normalMean"
                       name={`Prime (${layer.unit})`}
-                      stroke="#38bdf8"
+                      stroke="#C7F36B"
                       strokeWidth={2}
                       dot={false}
                     />
@@ -533,7 +578,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         type="monotone"
                         dataKey="perturbedMean"
                         name={`Multiverse (${layer.unit})`}
-                        stroke="#f59e0b"
+                        stroke="#F27D42"
                         strokeWidth={2}
                         dot={false}
                       />
@@ -544,15 +589,15 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </div>
 
             {/* Regional Impact Preview */}
-            <div className="rounded-xl border border-slate-800/90 bg-navy-900/80 p-4">
+            <div className="mv-glass rounded-xl p-4">
               <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-slate-100">
+                <h3 className="font-display text-xs font-semibold text-[#DCE4DF]">
                   Regional Rainfall Preview (10-Day Mean)
                 </h3>
                 <button
                   type="button"
                   onClick={() => onNavigate('impact')}
-                  className="text-[11px] text-cyan-400 hover:underline"
+                  className="text-[11px] text-[#C7F36B] hover:underline"
                 >
                   Impact Explorer →
                 </button>
@@ -561,15 +606,15 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 {indicators.slice(0, 4).map((r) => (
                   <div
                     key={r.region}
-                    className="flex items-center justify-between rounded-lg bg-slate-950/70 px-2.5 py-1.5"
+                    className="flex items-center justify-between rounded-lg border border-[rgba(220,228,223,0.08)] bg-[#080B0A]/70 px-2.5 py-1.5"
                   >
-                    <span className="truncate text-slate-300">{r.region}</span>
-                    <span className="font-mono text-[11px] text-cyan-300">
+                    <span className="truncate text-[#DCE4DF]">{r.region}</span>
+                    <span className="font-mono text-[11px] tabular-nums text-[#C7F36B]">
                       {r.normalMeanTp.toFixed(2)} mm/d
                       {perturbedRollout && (
                         <span
                           className={`ml-1.5 ${
-                            r.deltaTp >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                            r.deltaTp >= 0 ? 'text-[#D9FF89]' : 'text-rose-300'
                           }`}
                         >
                           ({r.deltaTp >= 0 ? '+' : ''}
@@ -583,32 +628,32 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </div>
 
             {/* Recent Saved Runs */}
-            <div className="rounded-xl border border-slate-800/90 bg-navy-900/80 p-4">
+            <div className="mv-glass rounded-xl p-4">
               <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-slate-100">
+                <h3 className="font-display text-xs font-semibold text-[#DCE4DF]">
                   Recently Saved in Neon
                 </h3>
                 <button
                   type="button"
                   onClick={() => onNavigate('saved')}
-                  className="text-[11px] text-cyan-400 hover:underline"
+                  className="text-[11px] text-[#C7F36B] hover:underline"
                 >
                   View All →
                 </button>
               </div>
               {recentRuns.length === 0 ? (
-                <p className="text-[11px] text-slate-500">No saved runs yet.</p>
+                <p className="text-[11px] text-[#AAB6AF]">No saved runs yet.</p>
               ) : (
                 <div className="space-y-1.5 text-[11px]">
                   {recentRuns.slice(0, 3).map((r) => (
                     <div
                       key={r.id}
-                      className="flex items-center justify-between rounded-lg bg-slate-950/70 px-2.5 py-1.5"
+                      className="flex items-center justify-between rounded-lg border border-[rgba(220,228,223,0.08)] bg-[#080B0A]/70 px-2.5 py-1.5"
                     >
-                      <span className="truncate text-slate-200">
+                      <span className="truncate text-[#DCE4DF]">
                         #{r.id} {r.name}
                       </span>
-                      <span className="shrink-0 font-mono text-cyan-300">
+                      <span className="shrink-0 font-mono tabular-nums text-[#C7F36B]">
                         {r.inference_ms.toFixed(0)} ms
                       </span>
                     </div>

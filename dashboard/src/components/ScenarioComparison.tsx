@@ -4,6 +4,7 @@ import {
   CustomPerturbationConfig,
   DisplayLayerMeta,
   GridCellSelection,
+  LocationMapMarker,
   MapViewportState,
   ScenarioMeta,
 } from '../types/climate';
@@ -15,11 +16,17 @@ import {
   extractWindVectors,
 } from '../utils/climateDisplay';
 import { ForecastMap } from './ForecastMap';
+import {
+  generateRollingForecastDates,
+  getRollingDayForIndex,
+  RollingForecastDay,
+} from '../utils/rollingTimeline';
 
 interface ScenarioComparisonProps {
   normalRollout: number[][][][];
   perturbedRollout: number[][][][] | null;
   dayIdx: number;
+  rollingDays?: RollingForecastDay[];
   onChangeDay: (d: number) => void;
   layer: DisplayLayerMeta;
   scenario: ScenarioMeta;
@@ -29,6 +36,7 @@ interface ScenarioComparisonProps {
   loading?: boolean;
   selectedCell: GridCellSelection | null;
   onSelectCell: (c: GridCellSelection) => void;
+  locationMarkers?: LocationMapMarker[];
   regionBox?: [number, number, number, number];
   viewport: MapViewportState;
   onChangeViewport: (v: MapViewportState) => void;
@@ -43,6 +51,7 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
   normalRollout,
   perturbedRollout,
   dayIdx,
+  rollingDays,
   onChangeDay,
   layer,
   scenario,
@@ -52,6 +61,7 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
   loading = false,
   selectedCell,
   onSelectCell,
+  locationMarkers = [],
   regionBox,
   viewport,
   onChangeViewport,
@@ -62,6 +72,14 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
   const [mobileTab, setMobileTab] = useState<CompareTab>('all');
 
   const safeDay = Math.max(0, Math.min(dayIdx, normalRollout.length - 1));
+  const effectiveDays =
+    rollingDays && rollingDays.length >= normalRollout.length
+      ? rollingDays
+      : generateRollingForecastDates(new Date(), normalRollout.length);
+  const activeRollingDay = getRollingDayForIndex(effectiveDays, safeDay);
+  const dayDateLabel = activeRollingDay
+    ? `Day ${safeDay + 1} (${activeRollingDay.shortDate})`
+    : `Day ${safeDay + 1}`;
   const activeBox: [number, number, number, number] | undefined =
     scenario.key === 'custom'
       ? [customPert.latMin, customPert.latMax, customPert.lonMin, customPert.lonMax]
@@ -158,7 +176,7 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
               <button
                 type="button"
                 onClick={handleResetCustomRegion}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                className="min-h-[30px] rounded-lg border border-[rgba(220,228,223,0.16)] bg-[#111815] px-2.5 py-1.5 text-xs text-[#DCE4DF] hover:border-[#C7F36B]/45 hover:bg-[rgba(220,228,223,0.08)]"
               >
                 Reset Region
               </button>
@@ -166,7 +184,7 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
                 type="button"
                 onClick={onRunCustom}
                 disabled={loading}
-                className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-[#080B0A] hover:bg-amber-400 disabled:opacity-50"
               >
                 {loading ? 'Running...' : 'Simulate Custom Shock'}
               </button>
@@ -185,7 +203,7 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
               ] as const
             ).map(([lbl, key, minV, maxV]) => (
               <label key={key} className="block">
-                <span className="mb-1 block text-[10px] text-slate-400">{lbl}</span>
+                <span className="mb-1 block text-[10px] text-[#AAB6AF]">{lbl}</span>
                 <input
                   type="number"
                   step="0.5"
@@ -195,7 +213,7 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
                   onChange={(e) =>
                     onChangeCustomPert({ ...customPert, [key]: Number(e.target.value) })
                   }
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100"
+                  className="w-full rounded border border-white/15 bg-[#0D1210] px-2 py-1 text-xs text-[#DCE4DF]"
                 />
               </label>
             ))}
@@ -209,7 +227,7 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
           <div
             role="tablist"
             aria-label="Scenario map comparison views"
-            className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-xs"
+            className="inline-flex rounded-lg border border-white/15 bg-[#0D1210] p-0.5 text-xs"
           >
             {tabOptions.map((t, idx) => {
               const selected = mobileTab === t.id;
@@ -223,8 +241,8 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
                   onClick={() => setMobileTab(t.id)}
                   className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
                     selected
-                      ? 'border-b-2 border-cyan-400 bg-cyan-500/15 text-cyan-200'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'border-b-2 border-[#C7F36B] bg-[#C7F36B]/15 text-[#D9FF89]'
+                      : 'text-[#AAB6AF] hover:text-[#DCE4DF]'
                   }`}
                 >
                   {t.label}
@@ -232,7 +250,7 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
               );
             })}
           </div>
-          <span className="text-[10px] text-slate-400">
+          <span className="text-[10px] text-[#AAB6AF]">
             Shared scale: {sharedScale.min.toFixed(layer.digits)}..{sharedScale.max.toFixed(layer.digits)}{' '}
             {layer.unit} · Synced zoom {viewport.zoom.toFixed(1)}×
           </span>
@@ -241,14 +259,14 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
 
       {/* Synchronized Scale Banner on Desktop */}
       {perturbedRollout && (
-        <div className="hidden flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-950/60 px-3 py-1.5 text-[11px] text-slate-300 xl:flex">
+        <div className="hidden flex-wrap items-center justify-between gap-2 rounded-lg border border-[rgba(220,228,223,0.14)] bg-[#0D1210]/90 px-3 py-1.5 text-[11px] text-[#AAB6AF] xl:flex">
           <span>
-            <strong className="text-cyan-300">Synchronized Prime / Multiverse Scale:</strong>{' '}
+            <strong className="text-[#C7F36B]">Synchronized Prime / Multiverse Scale:</strong>{' '}
             {sharedScale.min.toFixed(layer.digits)} to {sharedScale.max.toFixed(layer.digits)}{' '}
             {layer.unit} (equal palette bounds)
           </span>
           <span>
-            <strong>Difference = Multiverse − Prime</strong> · Shared Viewport Zoom:{' '}
+            <strong className="text-[#DCE4DF]">Difference = Multiverse − Prime</strong> · Shared Viewport Zoom:{' '}
             {viewport.zoom.toFixed(1)}×
           </span>
         </div>
@@ -263,7 +281,7 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
       >
         {(mobileTab === 'all' || mobileTab === 'prime') && (
           <ForecastMap
-            title={`1. Prime Forecast — Day ${safeDay + 1} (${layer.shortLabel})`}
+            title={`1. Prime Forecast — ${dayDateLabel} (${layer.shortLabel})`}
             subtitle="Unperturbed baseline rollout"
             grid={primeGrid}
             unit={layer.unit}
@@ -276,14 +294,16 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
             regionBox={regionBox}
             selectedCell={selectedCell}
             onSelectCell={onSelectCell}
+            locationMarkers={locationMarkers}
             showGeoOverlay={showGeoOverlay}
             showGridLines={showGridLines}
+            dayLabel={dayDateLabel}
             compact={Boolean(perturbedRollout)}
           />
         )}
         {multiverseGrid && (mobileTab === 'all' || mobileTab === 'multiverse') && (
           <ForecastMap
-            title={`2. Multiverse (${scenario.label}) — Day ${safeDay + 1}`}
+            title={`2. Multiverse (${scenario.label}) — ${dayDateLabel}`}
             subtitle={scenario.isOfficial ? 'Official perturbation preset' : 'Experimental shock'}
             grid={multiverseGrid}
             unit={layer.unit}
@@ -297,14 +317,16 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
             regionBox={regionBox}
             selectedCell={selectedCell}
             onSelectCell={onSelectCell}
+            locationMarkers={locationMarkers}
             showGeoOverlay={showGeoOverlay}
             showGridLines={showGridLines}
+            dayLabel={dayDateLabel}
             compact
           />
         )}
         {diffGrid && diffScale && (mobileTab === 'all' || mobileTab === 'difference') && (
           <ForecastMap
-            title={`3. Difference (Multiverse − Prime) — Day ${safeDay + 1}`}
+            title={`3. Difference (Multiverse − Prime) — ${dayDateLabel}`}
             subtitle="Symmetric zero-centered delta · Amber box shows shock zone"
             grid={diffGrid}
             unit={layer.unit}
@@ -321,57 +343,64 @@ export const ScenarioComparison: React.FC<ScenarioComparisonProps> = ({
             regionBox={regionBox}
             selectedCell={selectedCell}
             onSelectCell={onSelectCell}
+            locationMarkers={locationMarkers}
             showGeoOverlay={showGeoOverlay}
             showGridLines={showGridLines}
+            dayLabel={dayDateLabel}
             compact
           />
         )}
       </div>
 
       {/* Day 1 / 4 / 8 / 10 Propagation Diagnostics */}
-      <div className="rounded-xl border border-slate-800/90 bg-navy-900/80 p-4">
+      <div className="mv-glass rounded-xl p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <FlaskConical className="h-4 w-4 text-amber-400" aria-hidden="true" />
-            <h3 className="text-xs font-semibold text-slate-100 sm:text-sm">
+            <h3 className="font-display text-xs font-semibold text-[#DCE4DF] sm:text-sm">
               Spatial Ripple &amp; Lead-Day Diagnostics ({layer.shortLabel})
             </h3>
           </div>
-          <span className="text-[11px] text-slate-400">
+          <span className="text-[11px] text-[#AAB6AF]">
             Select Day 1, 4, 8, or 10 to inspect temporal propagation
           </span>
         </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {leadSnapshots.map((s) => (
-            <button
-              key={s.day}
-              type="button"
-              onClick={() => onChangeDay(s.day - 1)}
-              className={`rounded-lg border p-3 text-left transition ${
-                safeDay === s.day - 1
-                  ? 'border-cyan-500/60 bg-cyan-500/10'
-                  : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
-              }`}
-            >
-              <div className="text-xs font-semibold text-slate-200">Day {s.day}</div>
-              <div className="mt-1 text-[11px] text-slate-400">
+          {leadSnapshots.map((s) => {
+            const leadMeta = getRollingDayForIndex(effectiveDays, s.day - 1);
+            return (
+              <button
+                key={s.day}
+                type="button"
+                onClick={() => onChangeDay(s.day - 1)}
+                className={`rounded-lg border p-3 text-left transition ${
+                  safeDay === s.day - 1
+                    ? 'border-[#C7F36B]/55 bg-[#C7F36B]/10'
+                    : 'border-white/10 bg-[#0D1210]/80 hover:border-white/20'
+                }`}
+              >
+                <div className="text-xs font-semibold text-[#DCE4DF]">
+                  {leadMeta ? `Day ${s.day} · ${leadMeta.shortDate}` : `Day ${s.day}`}
+                </div>
+              <div className="mt-1 text-[11px] text-[#AAB6AF]">
                 Max |Δ|:{' '}
                 <span className="font-mono text-amber-300">
                   {s.maxAbsDiff.toFixed(layer.diffDigits)}
                 </span>{' '}
                 {layer.unit}
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-[#AAB6AF]">
                 Mean |Δ|:{' '}
-                <span className="font-mono text-cyan-300">
+                <span className="font-mono text-[#C7F36B]">
                   {s.meanAbsDiff.toFixed(layer.diffDigits)}
                 </span>{' '}
                 {layer.unit}
               </div>
-              <div className="text-[11px] text-slate-400">Active cells (&gt;1e-3): {s.activeCells}/1152</div>
-            </button>
-          ))}
+              <div className="text-[11px] text-[#9EB0A6]">Active cells (&gt;1e-3): {s.activeCells}/1152</div>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

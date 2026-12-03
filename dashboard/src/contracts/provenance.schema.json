@@ -1,0 +1,348 @@
+{
+  "ProvenanceMeta": {
+    "$defs": {
+      "CoverageBounds": {
+        "additionalProperties": true,
+        "description": "Geographic domain metadata aligned with EPSG:4326 bounds.",
+        "properties": {
+          "region_name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Region Name",
+            "type": "string"
+          },
+          "crs": {
+            "default": "EPSG:4326",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Crs",
+            "type": "string"
+          },
+          "lat_min": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat Min",
+            "type": "number"
+          },
+          "lat_max": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat Max",
+            "type": "number"
+          },
+          "lon_min": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon Min",
+            "type": "number"
+          },
+          "lon_max": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon Max",
+            "type": "number"
+          }
+        },
+        "required": [
+          "region_name",
+          "lat_min",
+          "lat_max",
+          "lon_min",
+          "lon_max"
+        ],
+        "title": "CoverageBounds",
+        "type": "object"
+      },
+      "QualityFlag": {
+        "description": "Explicit quality-control status flags attached to normalized climate data products.",
+        "enum": [
+          "valid",
+          "preliminary",
+          "stale",
+          "interpolated",
+          "missing",
+          "unvalidated_proxy",
+          "degraded_provider"
+        ],
+        "title": "QualityFlag",
+        "type": "string"
+      },
+      "TemporalClass": {
+        "description": "Strict six-class temporal taxonomy separating live, historical, and synthetic data.",
+        "enum": [
+          "observation",
+          "reanalysis",
+          "forecast",
+          "projection",
+          "scenario",
+          "historical_replay"
+        ],
+        "title": "TemporalClass",
+        "type": "string"
+      }
+    },
+    "additionalProperties": true,
+    "description": "Typed, evolvable scientific provenance envelope attached to MonsoonVerse datasets.",
+    "properties": {
+      "schema_version": {
+        "const": "1.0",
+        "default": "1.0",
+        "title": "Schema Version",
+        "type": "string"
+      },
+      "provider_id": {
+        "maxLength": 64,
+        "minLength": 1,
+        "title": "Provider Id",
+        "type": "string"
+      },
+      "dataset_id": {
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Dataset Id",
+        "type": "string"
+      },
+      "variable": {
+        "maxLength": 64,
+        "minLength": 1,
+        "title": "Variable",
+        "type": "string"
+      },
+      "units": {
+        "maxLength": 32,
+        "minLength": 1,
+        "title": "Units",
+        "type": "string"
+      },
+      "geographic_coverage": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CoverageBounds"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "title": "Geographic Coverage"
+      },
+      "spatial_resolution": {
+        "maxLength": 64,
+        "minLength": 1,
+        "title": "Spatial Resolution",
+        "type": "string"
+      },
+      "temporal_resolution": {
+        "maxLength": 64,
+        "minLength": 1,
+        "title": "Temporal Resolution",
+        "type": "string"
+      },
+      "temporal_class": {
+        "$ref": "#/$defs/TemporalClass"
+      },
+      "reference_time_utc": {
+        "anyOf": [
+          {
+            "format": "date-time",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Reference Time Utc"
+      },
+      "valid_from_utc": {
+        "anyOf": [
+          {
+            "format": "date-time",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Valid From Utc"
+      },
+      "valid_to_utc": {
+        "anyOf": [
+          {
+            "format": "date-time",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Valid To Utc"
+      },
+      "ingested_at_utc": {
+        "anyOf": [
+          {
+            "format": "date-time",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Ingested At Utc"
+      },
+      "source_timezone": {
+        "anyOf": [
+          {
+            "maxLength": 64,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Source Timezone"
+      },
+      "source_timestamp_raw": {
+        "anyOf": [
+          {
+            "maxLength": 128,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Source Timestamp Raw"
+      },
+      "processing_version": {
+        "default": "1.0.0",
+        "maxLength": 64,
+        "minLength": 1,
+        "title": "Processing Version",
+        "type": "string"
+      },
+      "quality_flags": {
+        "items": {
+          "$ref": "#/$defs/QualityFlag"
+        },
+        "title": "Quality Flags",
+        "type": "array"
+      },
+      "license_id": {
+        "maxLength": 64,
+        "minLength": 1,
+        "title": "License Id",
+        "type": "string"
+      },
+      "attribution": {
+        "maxLength": 256,
+        "minLength": 1,
+        "title": "Attribution",
+        "type": "string"
+      },
+      "source_record_id": {
+        "anyOf": [
+          {
+            "maxLength": 128,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Source Record Id"
+      },
+      "unavailable_fields": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Unavailable Fields",
+        "type": "array"
+      },
+      "limitations": {
+        "anyOf": [
+          {
+            "maxLength": 512,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Limitations"
+      }
+    },
+    "required": [
+      "provider_id",
+      "dataset_id",
+      "variable",
+      "units",
+      "geographic_coverage",
+      "spatial_resolution",
+      "temporal_resolution",
+      "temporal_class",
+      "license_id",
+      "attribution"
+    ],
+    "title": "ProvenanceMeta",
+    "type": "object"
+  },
+  "CoverageBounds": {
+    "additionalProperties": true,
+    "description": "Geographic domain metadata aligned with EPSG:4326 bounds.",
+    "properties": {
+      "region_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "title": "Region Name",
+        "type": "string"
+      },
+      "crs": {
+        "default": "EPSG:4326",
+        "maxLength": 64,
+        "minLength": 1,
+        "title": "Crs",
+        "type": "string"
+      },
+      "lat_min": {
+        "maximum": 90.0,
+        "minimum": -90.0,
+        "title": "Lat Min",
+        "type": "number"
+      },
+      "lat_max": {
+        "maximum": 90.0,
+        "minimum": -90.0,
+        "title": "Lat Max",
+        "type": "number"
+      },
+      "lon_min": {
+        "maximum": 180.0,
+        "minimum": -180.0,
+        "title": "Lon Min",
+        "type": "number"
+      },
+      "lon_max": {
+        "maximum": 180.0,
+        "minimum": -180.0,
+        "title": "Lon Max",
+        "type": "number"
+      }
+    },
+    "required": [
+      "region_name",
+      "lat_min",
+      "lat_max",
+      "lon_min",
+      "lon_max"
+    ],
+    "title": "CoverageBounds",
+    "type": "object"
+  }
+}

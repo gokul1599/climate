@@ -57,25 +57,25 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
-    <div className="space-y-4 rounded-xl border border-slate-800/90 bg-navy-900/80 p-4">
+    <div className="mv-glass space-y-4 rounded-xl p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Database className="h-4 w-4 text-cyan-400" />
-          <h3 className="text-sm font-semibold text-white">
+          <Database className="h-4 w-4 text-[#C7F36B]" />
+          <h3 className="font-display text-sm font-semibold text-[#DCE4DF]">
             Saved Simulation Runs ({total})
           </h3>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500" />
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#9EB0A6]" />
             <input
               type="search"
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder="Search name or window..."
               aria-label="Search saved simulations"
-              className="rounded-lg border border-slate-700 bg-slate-950 pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
+              className="rounded-lg border border-white/15 bg-[#0D1210] pl-8 pr-3 py-1.5 text-xs text-[#DCE4DF] placeholder:text-[#9EB0A6]"
             />
           </div>
 
@@ -83,7 +83,7 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
             value={scenarioFilter}
             onChange={(e) => onScenarioFilterChange(e.target.value)}
             aria-label="Filter saved simulations by scenario"
-            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            className="rounded-lg border border-white/15 bg-[#0D1210] px-2.5 py-1.5 text-xs text-[#DCE4DF]"
           >
             <option value="all">All Scenarios</option>
             {SCENARIOS.map((s) => (
@@ -110,7 +110,7 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
           <table className="w-full text-left text-xs">
             <caption className="visually-hidden">Saved simulation runs persisted in Neon PostgreSQL</caption>
             <thead>
-              <tr className="border-b border-slate-800 text-[11px] text-slate-400">
+              <tr className="border-b border-[rgba(220,228,223,0.14)] text-[11px] text-[#AAB6AF]">
                 <th scope="col" className="py-2 pr-2">Cmp</th>
                 <th scope="col" className="py-2 px-2">ID</th>
                 <th scope="col" className="py-2 px-2">Name</th>
@@ -122,7 +122,7 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
                 <th scope="col" className="py-2 pl-2 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60">
+            <tbody className="divide-y divide-[rgba(220,228,223,0.08)]">
               {runs.map((run) => {
                 const maxDeltaTp = run.regional_summary.reduce(
                   (acc, r) => Math.max(acc, Math.abs(r.deltaTp || 0)),
@@ -133,7 +133,7 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
                 const isCompared = compareIds.includes(run.id);
 
                 return (
-                  <tr key={run.id} className="hover:bg-slate-800/30">
+                  <tr key={run.id} className="hover:bg-[rgba(220,228,223,0.04)]">
                     <td className="py-2.5 pr-2">
                       <button
                         type="button"
@@ -141,22 +141,22 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
                         aria-label={`Select run #${run.id} for comparison`}
                         className={`rounded p-1 border ${
                           isCompared
-                            ? 'border-cyan-400 bg-cyan-500/20 text-cyan-300'
-                            : 'border-slate-700 text-slate-500 hover:text-slate-200'
+                            ? 'border-[#C7F36B] bg-[#C7F36B]/20 text-[#C7F36B]'
+                            : 'border-white/15 text-[#9EB0A6] hover:text-[#DCE4DF]'
                         }`}
                       >
                         <GitCompare className="h-3 w-3" />
                       </button>
                     </td>
-                    <td className="py-2.5 px-2 font-mono text-slate-400">#{run.id}</td>
-                    <td className="py-2.5 px-2 font-medium text-slate-100">
+                    <td className="py-2.5 px-2 font-mono text-[#9EB0A6]">#{run.id}</td>
+                    <td className="py-2.5 px-2 font-medium text-[#DCE4DF]">
                       {isEditing ? (
                         <div className="flex items-center gap-1">
                           <input
                             type="text"
                             value={editName}
                             onChange={(e) => setEditName(e.target.value)}
-                            className="w-36 rounded border border-cyan-500/50 bg-slate-950 px-2 py-0.5 text-xs text-white"
+                            className="w-36 rounded border border-[#C7F36B]/50 bg-[#0D1210] px-2 py-0.5 text-xs text-[#DCE4DF]"
                           />
                           <button
                             type="button"
@@ -167,7 +167,7 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
                               }
                             }}
                             aria-label="Save name"
-                            className="rounded p-1 text-emerald-400 hover:bg-emerald-500/15"
+                            className="rounded p-1 text-[#C7F36B] hover:bg-[#C7F36B]/15"
                           >
                             <Check className="h-3.5 w-3.5" />
                           </button>
@@ -175,7 +175,7 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
                             type="button"
                             onClick={() => setEditingId(null)}
                             aria-label="Cancel rename"
-                            className="rounded p-1 text-slate-400 hover:bg-slate-800"
+                            className="rounded p-1 text-[#AAB6AF] hover:bg-white/10"
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
@@ -184,15 +184,15 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
                         <span>{run.name}</span>
                       )}
                     </td>
-                    <td className="py-2.5 px-2 text-cyan-300">{run.scenario}</td>
-                    <td className="py-2.5 px-2 text-slate-300">{run.window_label}</td>
-                    <td className="py-2.5 px-2 text-right font-mono text-slate-300">
+                    <td className="py-2.5 px-2 text-[#C7F36B]">{run.scenario}</td>
+                    <td className="py-2.5 px-2 text-[#AAB6AF]">{run.window_label}</td>
+                    <td className="py-2.5 px-2 text-right font-mono text-[#AAB6AF]">
                       {run.inference_ms.toFixed(1)}
                     </td>
                     <td className="py-2.5 px-2 text-right font-mono text-amber-300">
                       {maxDeltaTp.toFixed(3)} mm/d
                     </td>
-                    <td className="py-2.5 px-2 text-[11px] text-slate-400">
+                    <td className="py-2.5 px-2 text-[11px] text-[#9EB0A6]">
                       {new Date(run.created_at).toLocaleString()}
                     </td>
                     <td className="py-2.5 pl-2 text-right">
@@ -204,14 +204,14 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
                               await onDelete(run.id);
                               setConfirmDeleteId(null);
                             }}
-                            className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-rose-500"
+                            className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-[#DCE4DF] hover:bg-rose-500"
                           >
                             Confirm
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
-                            className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300"
+                            className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] text-[#AAB6AF]"
                           >
                             Cancel
                           </button>
@@ -223,7 +223,7 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
                             onClick={() => onOpenRun(run)}
                             title="Inspect saved run"
                             aria-label={`Inspect run #${run.id}`}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-cyan-300"
+                            className="rounded p-1 text-[#AAB6AF] hover:bg-white/10 hover:text-[#C7F36B]"
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </button>
@@ -235,7 +235,7 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
                             }}
                             title="Rename run"
                             aria-label={`Rename run #${run.id}`}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-amber-300"
+                            className="rounded p-1 text-[#AAB6AF] hover:bg-white/10 hover:text-amber-300"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
                           </button>
@@ -244,7 +244,7 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
                             onClick={() => exportSavedRunJson(run)}
                             title="Export JSON"
                             aria-label={`Export run #${run.id} JSON`}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-emerald-300"
+                            className="rounded p-1 text-[#AAB6AF] hover:bg-white/10 hover:text-[#D9FF89]"
                           >
                             <Download className="h-3.5 w-3.5" />
                           </button>
@@ -253,7 +253,7 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
                             onClick={() => setConfirmDeleteId(run.id)}
                             title="Delete run"
                             aria-label={`Delete run #${run.id}`}
-                            className="rounded p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+                            className="rounded p-1 text-[#AAB6AF] hover:bg-rose-500/15 hover:text-rose-300"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -269,7 +269,7 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
       )}
 
       {dbStatus?.connected && totalPages > 1 && (
-        <div className="flex items-center justify-between border-t border-slate-800 pt-3 text-xs text-slate-400">
+        <div className="flex items-center justify-between border-t border-white/10 pt-3 text-xs text-[#AAB6AF]">
           <span>
             Page {page + 1} of {totalPages}
           </span>
@@ -278,7 +278,7 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
               type="button"
               disabled={page <= 0}
               onClick={() => onPageChange(page - 1)}
-              className="rounded border border-slate-700 px-2.5 py-1 hover:bg-slate-800 disabled:opacity-40"
+              className="rounded border border-white/15 px-2.5 py-1 hover:bg-white/10 disabled:opacity-40"
             >
               Previous
             </button>
@@ -286,7 +286,7 @@ export const SavedSimulationTable: React.FC<SavedSimulationTableProps> = ({
               type="button"
               disabled={page + 1 >= totalPages}
               onClick={() => onPageChange(page + 1)}
-              className="rounded border border-slate-700 px-2.5 py-1 hover:bg-slate-800 disabled:opacity-40"
+              className="rounded border border-white/15 px-2.5 py-1 hover:bg-white/10 disabled:opacity-40"
             >
               Next
             </button>

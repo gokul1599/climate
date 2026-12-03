@@ -1,26 +1,43 @@
-"""FastAPI application implementing the exact MonsoonVerse R1 API contract + product routes."""
+"""FastAPI application implementing the exact MonsoonVerse R1 API contract + hardened Phase 1 routes."""
 from __future__ import annotations
 
 import json
 import os
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.auth import (
+    ensure_simulation_owner,
+    get_auth_status,
+    is_auth_required,
+    require_permission,
+    resolve_principal,
+)
+from backend.contracts import ProvenanceMeta, TemporalClass, build_simulation_provenance
 from backend.db import (
+    close_db_pool,
     delete_simulation_run,
     get_db_status,
     get_simulation_run,
+    init_db_pool,
     insert_simulation_run,
     is_db_configured,
     list_simulation_runs,
     update_simulation_run,
 )
+from backend.inference_runtime import (
+    InferenceOverloadedError,
+    InferenceTimeoutError,
+    get_inference_runtime,
+)
 from backend.model_loader import get_model_info, load_predictor, required_asset_paths
+from backend.rate_limit import enforce_rate_limit, get_rate_limiter
 from backend.response_formatter import format_simulation_response
 from backend.validation import (
     validate_rollout_output,
@@ -30,7 +47,17 @@ from backend.validation import (
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 
-app = FastAPI(title="MonsoonVerse API", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db_pool()
+    try:
+        yield
+    finally:
+        close_db_pool()
+
+
+app = FastAPI(title="MonsoonVerse API", version="1.1.0", lifespan=lifespan)
 
 _DEFAULT_ORIGINS = [
     "http://localhost:5173",
@@ -52,8 +79,12 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization"],
 )
 
-# Load model and inference assets eagerly at startup so /health reports ready only when loaded
-_PREDICTOR = load_predictor()
+# Load model and inference assets eagerly at startup; degrade gracefully to 503 if OS blocks torch runtime
+try:
+    _PREDICTOR = load_predictor()
+except (OSError, ImportError):
+    _PREDICTOR = None
+_INFERENCE_RUNTIME = get_inference_runtime()
 
 
 @app.post("/health")
@@ -65,9 +96,12 @@ def health() -> dict[str, str]:
 
 
 @app.post("/simulate")
-async def simulate_endpoint(request: Request) -> dict[str, Any]:
+async def simulate_endpoint(request: Request, response: Response = None) -> dict[str, Any]:
     if _PREDICTOR is None:
         raise HTTPException(status_code=503, detail="Model not loaded")
+    principal = resolve_principal(request, require_auth=False)
+    enforce_rate_limit(request, response, tier="simulate", principal_id=principal.user_id)
+
     t0 = time.perf_counter()
     from backend.validation import MAX_SIMULATE_BODY_BYTES
 
@@ -93,12 +127,17 @@ async def simulate_endpoint(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"Malformed request: {exc}") from exc
 
     try:
-        raw_out = _PREDICTOR.predict_rollout(
+        raw_out = await _INFERENCE_RUNTIME.run_blocking(
+            _PREDICTOR.predict_rollout,
             init_states=init_states,
             doy_sincos=doy_sincos,
             steps=steps,
             perturbation=perturbation,
         )
+    except InferenceOverloadedError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except InferenceTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -109,6 +148,21 @@ async def simulate_endpoint(request: Request) -> dict[str, Any]:
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     return format_simulation_response(out, elapsed_ms)
+
+
+@app.get("/api/contracts/provenance")
+def provenance_contract() -> dict[str, Any]:
+    """Expose canonical Phase 1 TemporalClass values, JSON schema, and active model provenance."""
+    info = get_model_info()
+    return {
+        "schema_version": "1.0",
+        "temporal_classes": [t.value for t in TemporalClass],
+        "provenance_schema": ProvenanceMeta.model_json_schema(),
+        "default_simulation_provenance": build_simulation_provenance(
+            is_scenario=False,
+            model_name=info["model_name"],
+        ).model_dump(mode="json"),
+    }
 
 
 @app.get("/api/sample-windows")
@@ -186,6 +240,9 @@ def system_status() -> dict[str, Any]:
         "assets_present": assets_ok,
         "climatology_loaded": bool(getattr(_PREDICTOR, "clim_norm_366", None) is not None),
         "neon": db_st,
+        "inference_runtime": _INFERENCE_RUNTIME.stats(),
+        "auth": get_auth_status(),
+        "rate_limiter": get_rate_limiter().status(),
     }
 
 
@@ -201,17 +258,33 @@ def get_simulations(
     offset: int = 0,
     search: str | None = None,
     scenario: str | None = None,
+    request: Request = None,  # type: ignore[assignment]
+    response: Response = None,  # type: ignore[assignment]
 ) -> dict[str, Any]:
-    """List saved simulation summaries from Neon PostgreSQL with filtering and pagination."""
+    """List saved simulation summaries scoped by visibility/owner with filtering and pagination."""
     if limit < 1 or limit > 100:
         raise HTTPException(status_code=422, detail="'limit' must be between 1 and 100")
     if offset < 0:
         raise HTTPException(status_code=422, detail="'offset' must be >= 0")
+
+    owner_id: str | None = None
+    is_admin = False
+    if request is not None:
+        principal = resolve_principal(request, require_auth=False)
+        enforce_rate_limit(request, response, tier="read", principal_id=principal.user_id)
+        owner_id = principal.user_id if principal.authenticated else "anonymous-local"
+        is_admin = principal.is_admin
+
     if not is_db_configured():
         return {"enabled": False, "runs": [], "total": 0}
     try:
         runs, total = list_simulation_runs(
-            limit=limit, offset=offset, search=search, scenario=scenario
+            limit=limit,
+            offset=offset,
+            search=search,
+            scenario=scenario,
+            owner_id=owner_id,
+            is_admin=is_admin,
         )
         return {"enabled": True, "runs": runs, "total": total}
     except Exception as exc:
@@ -221,8 +294,12 @@ def get_simulations(
 
 
 @app.post("/api/simulations", status_code=201)
-async def save_simulation(request: Request) -> dict[str, Any]:
-    """Persist a simulation run summary and regional impact indicators to Neon PostgreSQL."""
+async def save_simulation(request: Request, response: Response = None) -> dict[str, Any]:
+    """Persist a simulation run summary owned by the verified principal to Neon PostgreSQL."""
+    principal = resolve_principal(request)
+    require_permission(principal, "simulation:create")
+    enforce_rate_limit(request, response, tier="write", principal_id=principal.user_id)
+
     if not is_db_configured():
         raise HTTPException(status_code=503, detail="Neon DATABASE_URL not configured")
     try:
@@ -231,6 +308,7 @@ async def save_simulation(request: Request) -> dict[str, Any]:
     except (ValueError, TypeError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=422, detail=f"Invalid simulation payload: {exc}") from exc
 
+    visibility = "private" if principal.authenticated else "public"
     try:
         model_version = validated["model_version"] or get_model_info()["model_name"]
         row = insert_simulation_run(
@@ -246,6 +324,8 @@ async def save_simulation(request: Request) -> dict[str, Any]:
             regional_summary=validated["regional_summary"],
             anomalies=validated["anomalies"],
             notes=validated["notes"],
+            owner_id=principal.user_id,
+            visibility=visibility,
         )
         return {"saved": True, "run": row}
     except Exception as exc:
@@ -255,11 +335,23 @@ async def save_simulation(request: Request) -> dict[str, Any]:
 
 
 @app.get("/api/simulations/{run_id}")
-def get_simulation(run_id: int) -> dict[str, Any]:
+def get_simulation(
+    run_id: int,
+    request: Request = None,  # type: ignore[assignment]
+    response: Response = None,  # type: ignore[assignment]
+) -> dict[str, Any]:
+    principal = resolve_principal(request, require_auth=False) if request is not None else None
+    if request is not None and principal is not None:
+        enforce_rate_limit(request, response, tier="read", principal_id=principal.user_id)
+
     if not is_db_configured():
         raise HTTPException(status_code=503, detail="Neon DATABASE_URL not configured")
     try:
-        row = get_simulation_run(run_id)
+        row = get_simulation_run(
+            run_id,
+            owner_id=principal.user_id if principal else None,
+            is_admin=principal.is_admin if principal else False,
+        )
     except Exception as exc:
         raise HTTPException(
             status_code=503, detail=f"Database unavailable ({type(exc).__name__})"
@@ -270,7 +362,15 @@ def get_simulation(run_id: int) -> dict[str, Any]:
 
 
 @app.patch("/api/simulations/{run_id}")
-async def patch_simulation(run_id: int, request: Request) -> dict[str, Any]:
+async def patch_simulation(
+    run_id: int,
+    request: Request,
+    response: Response = None,
+) -> dict[str, Any]:
+    principal = resolve_principal(request)
+    require_permission(principal, "simulation:write_own")
+    enforce_rate_limit(request, response, tier="write", principal_id=principal.user_id)
+
     if not is_db_configured():
         raise HTTPException(status_code=503, detail="Neon DATABASE_URL not configured")
     try:
@@ -284,11 +384,19 @@ async def patch_simulation(run_id: int, request: Request) -> dict[str, Any]:
     if name is not None and not str(name).strip():
         raise HTTPException(status_code=422, detail="Name cannot be empty")
     try:
+        existing = get_simulation_run(run_id, owner_id=principal.user_id, is_admin=principal.is_admin)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Simulation run not found")
+        ensure_simulation_owner(principal, existing)
         row = update_simulation_run(
             run_id,
             name=str(name) if name is not None else None,
             notes=str(notes) if notes is not None else None,
+            owner_id=principal.user_id,
+            is_admin=principal.is_admin,
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(
             status_code=503, detail=f"Database unavailable ({type(exc).__name__})"
@@ -299,11 +407,39 @@ async def patch_simulation(run_id: int, request: Request) -> dict[str, Any]:
 
 
 @app.delete("/api/simulations/{run_id}")
-def remove_simulation(run_id: int) -> dict[str, Any]:
+def remove_simulation(
+    run_id: int,
+    request: Request = None,  # type: ignore[assignment]
+    response: Response = None,  # type: ignore[assignment]
+) -> dict[str, Any]:
+    if request is not None:
+        principal = resolve_principal(request)
+        require_permission(principal, "simulation:write_own")
+        enforce_rate_limit(request, response, tier="write", principal_id=principal.user_id)
+    else:
+        if is_auth_required():
+            raise HTTPException(status_code=401, detail="Authentication required")
+        principal = None
+
     if not is_db_configured():
         raise HTTPException(status_code=503, detail="Neon DATABASE_URL not configured")
     try:
-        deleted = delete_simulation_run(run_id)
+        existing = get_simulation_run(
+            run_id,
+            owner_id=principal.user_id if principal else None,
+            is_admin=principal.is_admin if principal else False,
+        )
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Simulation run not found")
+        if principal is not None:
+            ensure_simulation_owner(principal, existing)
+        deleted = delete_simulation_run(
+            run_id,
+            owner_id=principal.user_id if principal else None,
+            is_admin=principal.is_admin if principal else False,
+        )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(
             status_code=503, detail=f"Database unavailable ({type(exc).__name__})"

@@ -3,6 +3,10 @@ import {
   windSpeedMs,
 } from '../utils/climateDisplay';
 import {
+  generateRollingForecastDates,
+  RollingForecastDay,
+} from '../utils/rollingTimeline';
+import {
   CustomExperimentPayload,
   CustomPerturbationConfig,
   DayDomainMetric,
@@ -10,7 +14,9 @@ import {
   DbStatus,
   DisplayLayerKey,
   EvaluationBundle,
+  ForecastArchiveRun,
   GridCellSelection,
+  ProviderStatusItem,
   RegionalIndicator,
   SampleWindow,
   SavedSimulationRun,
@@ -18,8 +24,20 @@ import {
   ScenarioMeta,
   SimulateResponse,
   SystemStatus,
+  TrustComparisonResponse,
   VariableIndex,
   VariableMeta,
+  VerificationMetricReport,
+  WeatherCurrentResponse,
+  WeatherForecastBundle,
+  WeatherLocationOption,
+  WeatherWarningsResponse,
+  MonsoonOverviewResponse,
+  ScientificEvidencePackage,
+  ExtremeEventsSummaryResponse,
+  HydrologyOverviewResponse,
+  SoilMoistureOverviewResponse,
+  AgricultureOverviewResponse,
 } from '../types/climate';
 
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
@@ -659,7 +677,12 @@ export function computeDomainDaySeries(
   normalRollout: number[][][][],
   perturbedRollout: number[][][][] | null,
   layer: VariableIndex | DisplayLayerKey,
+  rollingDays?: RollingForecastDay[],
 ): DayDomainMetric[] {
+  const effectiveDays =
+    rollingDays && rollingDays.length >= normalRollout.length
+      ? rollingDays
+      : generateRollingForecastDates(new Date(), normalRollout.length);
   return normalRollout.map((step, idx) => {
     const nGrid = computeDisplayPlane(step, layer);
     const nSt = gridStats(nGrid);
@@ -667,9 +690,12 @@ export function computeDomainDaySeries(
     const pGrid = perturbedRollout ? computeDisplayPlane(perturbedRollout[idx], layer) : undefined;
     const pSt = pGrid ? gridStats(pGrid) : undefined;
     const pRain = perturbedRollout ? gridStats(perturbedRollout[idx][1]) : undefined;
+    const dayMeta = effectiveDays[idx];
     return {
       day: idx + 1,
-      label: `Day ${idx + 1}`,
+      label: dayMeta ? dayMeta.shortLabel : `Day ${idx + 1}`,
+      forecastDate: dayMeta?.isoDate,
+      shortDate: dayMeta?.shortDate,
       normalMean: Number(nSt.mean.toFixed(3)),
       normalMin: Number(nSt.min.toFixed(3)),
       normalMax: Number(nSt.max.toFixed(3)),
@@ -691,8 +717,15 @@ export function computeRegionalTimeSeries(
   layer: VariableIndex | DisplayLayerKey,
   box: [number, number, number, number],
   cell?: GridCellSelection | null,
+  rollingDays?: RollingForecastDay[],
 ): DayRegionMetric[] {
+  const effectiveDays =
+    rollingDays && rollingDays.length >= normalRollout.length
+      ? rollingDays
+      : generateRollingForecastDates(new Date(), normalRollout.length);
   return normalRollout.map((step, idx) => {
+    const dayMeta = effectiveDays[idx];
+    const label = dayMeta ? dayMeta.shortLabel : `Day ${idx + 1}`;
     const nGrid = computeDisplayPlane(step, layer);
     const pGrid = perturbedRollout ? computeDisplayPlane(perturbedRollout[idx], layer) : undefined;
     if (cell) {
@@ -700,7 +733,9 @@ export function computeRegionalTimeSeries(
       const pv = pGrid ? pGrid[cell.latIdx][cell.lonIdx] : undefined;
       return {
         day: idx + 1,
-        label: `Day ${idx + 1}`,
+        label,
+        forecastDate: dayMeta?.isoDate,
+        shortDate: dayMeta?.shortDate,
         normalValue: Number(nv.toFixed(3)),
         perturbedValue: pv !== undefined ? Number(pv.toFixed(3)) : undefined,
         anomaly: pv !== undefined ? Number((pv - nv).toFixed(4)) : undefined,
@@ -724,10 +759,441 @@ export function computeRegionalTimeSeries(
     const pv = pGrid ? pSum / Math.max(cnt, 1) : undefined;
     return {
       day: idx + 1,
-      label: `Day ${idx + 1}`,
+      label,
+      forecastDate: dayMeta?.isoDate,
+      shortDate: dayMeta?.shortDate,
       normalValue: Number(nv.toFixed(3)),
       perturbedValue: pv !== undefined ? Number(pv.toFixed(3)) : undefined,
       anomaly: pv !== undefined ? Number((pv - nv).toFixed(4)) : undefined,
     };
   });
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: Operational Weather Intelligence & Forecast Trust Center APIs
+// ---------------------------------------------------------------------------
+
+export async function fetchWeatherLocations(): Promise<WeatherLocationOption[]> {
+  const data = await fetchJson<{ locations: WeatherLocationOption[] }>('/api/weather/locations');
+  return data.locations;
+}
+
+export function fetchOperationalCurrentWeather(params: {
+  locationKey?: string;
+  lat?: number;
+  lon?: number;
+  name?: string;
+  providerId?: string;
+}): Promise<WeatherCurrentResponse> {
+  const qs = new URLSearchParams();
+  if (params.locationKey) qs.set('location_key', params.locationKey);
+  if (params.lat !== undefined) qs.set('lat', String(params.lat));
+  if (params.lon !== undefined) qs.set('lon', String(params.lon));
+  if (params.name) qs.set('name', params.name);
+  if (params.providerId) qs.set('provider_id', params.providerId);
+  return fetchJson(`/api/weather/current?${qs.toString()}`);
+}
+
+export function fetchOperationalForecast(params: {
+  locationKey?: string;
+  lat?: number;
+  lon?: number;
+  name?: string;
+  providerId?: string;
+  modelId?: string;
+}): Promise<WeatherForecastBundle> {
+  const qs = new URLSearchParams();
+  if (params.locationKey) qs.set('location_key', params.locationKey);
+  if (params.lat !== undefined) qs.set('lat', String(params.lat));
+  if (params.lon !== undefined) qs.set('lon', String(params.lon));
+  if (params.name) qs.set('name', params.name);
+  if (params.providerId) qs.set('provider_id', params.providerId);
+  if (params.modelId) qs.set('model_id', params.modelId);
+  return fetchJson(`/api/weather/forecast?${qs.toString()}`);
+}
+
+export function fetchOperationalWarnings(params: {
+  locationKey?: string;
+  lat?: number;
+  lon?: number;
+}): Promise<WeatherWarningsResponse> {
+  const qs = new URLSearchParams();
+  if (params.locationKey) qs.set('location_key', params.locationKey);
+  if (params.lat !== undefined) qs.set('lat', String(params.lat));
+  if (params.lon !== undefined) qs.set('lon', String(params.lon));
+  return fetchJson(`/api/weather/warnings?${qs.toString()}`);
+}
+
+export async function fetchWeatherProviders(): Promise<ProviderStatusItem[]> {
+  const data = await fetchJson<{ providers: ProviderStatusItem[] }>('/api/weather/providers');
+  return data.providers;
+}
+
+export async function fetchWeatherArchiveRuns(limit = 20): Promise<ForecastArchiveRun[]> {
+  const data = await fetchJson<{ runs: ForecastArchiveRun[] }>(`/api/weather/runs?limit=${limit}`);
+  return data.runs;
+}
+
+export function fetchTrustComparison(params: {
+  locationKey?: string;
+  lat?: number;
+  lon?: number;
+  variable?: 't2m' | 'tp' | 'rh' | 'wind_speed' | 'msl' | 'tcc';
+}): Promise<TrustComparisonResponse> {
+  const qs = new URLSearchParams();
+  if (params.locationKey) qs.set('location_key', params.locationKey);
+  if (params.lat !== undefined) qs.set('lat', String(params.lat));
+  if (params.lon !== undefined) qs.set('lon', String(params.lon));
+  if (params.variable) qs.set('variable', params.variable);
+  return fetchJson(`/api/weather/trust/compare?${qs.toString()}`);
+}
+
+export function fetchVerificationReport(params: {
+  locationKey?: string;
+  providerId?: string;
+  modelId?: string;
+  variable?: string;
+  leadHours?: number;
+}): Promise<VerificationMetricReport> {
+  const qs = new URLSearchParams();
+  if (params.locationKey) qs.set('location_key', params.locationKey);
+  if (params.providerId) qs.set('provider_id', params.providerId);
+  if (params.modelId) qs.set('model_id', params.modelId);
+  if (params.variable) qs.set('variable', params.variable);
+  if (params.leadHours !== undefined) qs.set('lead_hours', String(params.leadHours));
+  return fetchJson(`/api/weather/trust/verification?${qs.toString()}`);
+}
+
+export function fetchMonsoonOverview(locationKey = 'mumbai'): Promise<MonsoonOverviewResponse> {
+  return fetchJson(`/api/monsoon/overview?location_key=${encodeURIComponent(locationKey)}`);
+}
+
+export function fetchMonsoonEvidencePackage(regionKey = 'west_coast'): Promise<ScientificEvidencePackage> {
+  return fetchJson(`/api/monsoon/evidence-package?region_key=${encodeURIComponent(regionKey)}`);
+}
+
+export function fetchHazardsSummary(): Promise<ExtremeEventsSummaryResponse> {
+  return fetchJson('/api/hazards/summary');
+}
+
+export function fetchHydrologyOverview(): Promise<HydrologyOverviewResponse> {
+  return fetchJson('/api/hydrology/overview');
+}
+
+export function fetchSoilMoistureOverview(locationKey = 'mumbai'): Promise<SoilMoistureOverviewResponse> {
+  return fetchJson(`/api/soil-moisture/overview?location_key=${encodeURIComponent(locationKey)}`);
+}
+
+export function fetchAgricultureOverview(params: {
+  locationKey?: string;
+  cropId?: string;
+  sowingDate?: string;
+}): Promise<AgricultureOverviewResponse> {
+  const qs = new URLSearchParams();
+  if (params.locationKey) qs.set('location_key', params.locationKey);
+  if (params.cropId) qs.set('crop_id', params.cropId);
+  if (params.sowingDate) qs.set('sowing_date', params.sowingDate);
+  return fetchJson(`/api/agriculture/overview?${qs.toString()}`);
+}
+
+export function fetchEarthTwinLayers(): Promise<{ layers: Record<string, unknown>[] }> {
+  return fetchJson('/api/earth-twin/layers');
+}
+
+export function fetchEarthTwinLiveCities(): Promise<GeoJSON.FeatureCollection> {
+  return fetchJson('/api/earth-twin/live-cities.geojson');
+}
+
+export function fetchOceanOverview(): Promise<Record<string, unknown>> {
+  return fetchJson('/api/ocean/overview');
+}
+
+export function fetchAirQualityOverview(): Promise<Record<string, unknown>> {
+  return fetchJson('/api/air-quality/overview');
+}
+
+export function fetchNowcastOverview(): Promise<Record<string, unknown>> {
+  return fetchJson('/api/nowcast/overview');
+}
+
+export function fetchExposureOverview(): Promise<Record<string, unknown>> {
+  return fetchJson('/api/exposure/overview');
+}
+
+export interface CentralProviderEntry {
+  provider_id: string;
+  display_name: string;
+  supported_products: string[];
+  supported_variables: string[];
+  access_method: string;
+  auth_required: boolean;
+  credentials_configured: boolean;
+  license_id: string;
+  attribution: string;
+  expected_update_frequency: string;
+  expected_data_latency: string;
+  geographic_coverage: string;
+  spatial_resolution: string;
+  temporal_resolution: string;
+  data_format: string;
+  health_status: string;
+  failure_reason?: string | null;
+}
+
+export interface HistoricalIngestionJob {
+  job_id: string;
+  provider_id: string;
+  dataset_id: string;
+  location_key: string;
+  variables: string[];
+  start_date: string;
+  end_date: string;
+  status: string;
+  error_category?: string | null;
+  progress_pct: number;
+  output_uri?: string | null;
+  output_sha256?: string | null;
+  records_ingested: number;
+  created_at_utc?: string;
+}
+
+export interface HistoricalSeriesPoint {
+  valid_date: string;
+  value: number | null;
+  unit: string;
+  temporal_class: string;
+  provisional_status: string;
+  quality_flag: string;
+  sample_count?: number;
+}
+
+export interface HistoricalSeriesResponse {
+  location_key: string;
+  variable: string;
+  aggregation: 'daily' | 'monthly';
+  temporal_class: string;
+  points: HistoricalSeriesPoint[];
+  missing_count: number;
+}
+
+export interface VerificationEvaluationResponse {
+  status: string;
+  provider_id: string;
+  model_id: string;
+  observation_source?: string | null;
+  location_key: string;
+  variable: string;
+  lead_hours?: number | null;
+  matched_samples: number;
+  min_required_samples: number;
+  missing_data_rate?: number | null;
+  mae?: number | null;
+  rmse?: number | null;
+  bias?: number | null;
+  correlation?: number | null;
+  csi?: number | null;
+  pod?: number | null;
+  far?: number | null;
+  reason?: string | null;
+}
+
+export function fetchCentralProviders(): Promise<{ providers: CentralProviderEntry[]; count: number }> {
+  return fetchJson('/api/data-foundation/providers');
+}
+
+export function fetchHistoricalJobs(limit = 20): Promise<{ jobs: HistoricalIngestionJob[]; count: number }> {
+  return fetchJson(`/api/historical/jobs?limit=${limit}`);
+}
+
+export function triggerHistoricalIngest(payload: {
+  provider_id: string;
+  location_key: string;
+  start_date: string;
+  end_date: string;
+  variables: string[];
+}): Promise<HistoricalIngestionJob> {
+  return fetchJson('/api/historical/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchHistoricalSeries(params: {
+  locationKey: string;
+  variable: string;
+  aggregation: 'daily' | 'monthly';
+}): Promise<HistoricalSeriesResponse> {
+  const qs = new URLSearchParams({
+    location_key: params.locationKey,
+    variable: params.variable,
+    aggregation: params.aggregation,
+  });
+  return fetchJson(`/api/historical/series?${qs.toString()}`);
+}
+
+export function fetchVerificationEvaluation(params: {
+  providerId?: string;
+  modelId?: string;
+  locationKey?: string;
+  variable?: string;
+  leadHours?: number;
+}): Promise<VerificationEvaluationResponse> {
+  const qs = new URLSearchParams();
+  if (params.providerId) qs.set('provider_id', params.providerId);
+  if (params.modelId) qs.set('model_id', params.modelId);
+  if (params.locationKey) qs.set('location_key', params.locationKey);
+  if (params.variable) qs.set('variable', params.variable);
+  if (params.leadHours !== undefined) qs.set('lead_hours', String(params.leadHours));
+  return fetchJson(`/api/verification/evaluate?${qs.toString()}`);
+}
+
+export interface ObservationCatalogueEntry {
+  dataset_id: string;
+  provider_id: string;
+  product_name: string;
+  variables: string[];
+  temporal_coverage: string;
+  spatial_coverage: string;
+  spatial_resolution: string;
+  native_units: string;
+  time_convention: string;
+  license_id: string;
+  redistribution_permitted: boolean;
+  availability_status: string;
+  suitability: string;
+}
+
+export interface ObservationStationEntry {
+  location_key: string;
+  station_id: string;
+  wmo_id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  elevation_m: number;
+  region: string;
+  persisted_observations: number;
+}
+
+export function fetchObservationCatalogue(): Promise<{
+  catalogue: ObservationCatalogueEntry[];
+  imd_portal_probe: Record<string, unknown>;
+}> {
+  return fetchJson('/api/observations/catalogue');
+}
+
+export function fetchObservationStations(): Promise<{
+  stations: ObservationStationEntry[];
+  count: number;
+}> {
+  return fetchJson('/api/observations/stations');
+}
+
+export function triggerGhcnIngest(payload: {
+  location_key: string;
+  start_date: string;
+  end_date: string;
+}): Promise<Record<string, unknown>> {
+  return fetchJson('/api/observations/ghcn/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchVerificationSummary(params?: {
+  locationKey?: string;
+  variable?: string;
+  leadHours?: number;
+}): Promise<Record<string, unknown>> {
+  const qs = new URLSearchParams();
+  if (params?.locationKey) qs.set('location_key', params.locationKey);
+  if (params?.variable) qs.set('variable', params.variable);
+  if (params?.leadHours !== undefined) qs.set('lead_hours', String(params.leadHours));
+  return fetchJson(`/api/verification/summary?${qs.toString()}`);
+}
+
+export function fetchVerificationBacktest(): Promise<Record<string, unknown>> {
+  return fetchJson('/api/verification/backtest');
+}
+
+export function fetchForecastArchiveOverview(): Promise<{
+  runs: Record<string, unknown>[];
+  jobs: Record<string, unknown>[];
+  coverage: Record<string, unknown>[];
+}> {
+  return fetchJson('/api/forecast-archive/overview');
+}
+
+export function triggerForecastArchiveIngest(payload: {
+  provider_id: 'noaa-gfs' | 'ecmwf-open-data';
+  lead_hours?: number[];
+}): Promise<Record<string, unknown>> {
+  return fetchJson('/api/forecast-archive/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchVerificationModelComparison(params?: {
+  locationKey?: string;
+  variable?: string;
+  leadHours?: number;
+}): Promise<{
+  location_key: string;
+  variable: string;
+  lead_hours: number;
+  models: Record<string, unknown>[];
+}> {
+  const qs = new URLSearchParams();
+  if (params?.locationKey) qs.set('location_key', params.locationKey);
+  if (params?.variable) qs.set('variable', params.variable);
+  if (params?.leadHours !== undefined) qs.set('lead_hours', String(params.leadHours));
+  return fetchJson(`/api/verification/model-comparison?${qs.toString()}`);
+}
+
+export function fetchOperationsHealth(): Promise<{
+  workers: Record<string, unknown>[];
+  observation_coverage: Record<string, unknown>[];
+  observation_revision_count: number;
+  storage: Record<string, unknown>;
+  eccodes_host: Record<string, unknown>;
+}> {
+  return fetchJson('/api/operations/health');
+}
+
+export function fetchForecastIntelligenceComparison(params?: {
+  locationKey?: string;
+  variable?: string;
+  limit?: number;
+}): Promise<{
+  status: string;
+  location_key: string;
+  variable: string;
+  total_valid_slots: number;
+  compatible_pair_slots: number;
+  mean_intermodel_disagreement: number | null;
+  comparisons: Record<string, unknown>[];
+}> {
+  const qs = new URLSearchParams();
+  if (params?.locationKey) qs.set('location_key', params.locationKey);
+  if (params?.variable) qs.set('variable', params.variable);
+  if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+  return fetchJson(`/api/forecast-intelligence/comparison?${qs.toString()}`);
+}
+
+export function fetchForecastIntelligenceVerification(params?: {
+  locationKey?: string;
+  variable?: string;
+}): Promise<Record<string, unknown>> {
+  const qs = new URLSearchParams();
+  if (params?.locationKey) qs.set('location_key', params.locationKey);
+  if (params?.variable) qs.set('variable', params.variable);
+  return fetchJson(`/api/forecast-intelligence/verification?${qs.toString()}`);
+}
+
+export function fetchForecastIntelligenceResearchReadiness(): Promise<Record<string, unknown>> {
+  return fetchJson('/api/forecast-intelligence/research-readiness');
 }

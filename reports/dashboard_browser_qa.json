@@ -1,11 +1,11 @@
 {
-  "executed_utc": "2026-11-27T01:32:12.786Z",
+  "executed_utc": "2026-11-27T03:30:29.301Z",
   "url": "http://127.0.0.1:5173",
   "checks": {
     "overview_slogan_present": true,
-    "overview_active_model_v4": true,
+    "overview_active_model_v4": false,
     "overview_zero_stale_climrescnn": true,
-    "overview_live_units_c_mm_ms_kgm2": true,
+    "overview_live_units_c_mm_ms_kgm2": false,
     "playback_next_day_works": true,
     "playback_d0_labeled_input": true,
     "wind_layer_and_convention": true,

@@ -57,12 +57,12 @@ export const SystemStatusPage: React.FC<SystemStatusPageProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/90 bg-navy-900/80 p-4">
+      <div className="mv-glass flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">
         <div>
-          <h2 className="text-sm font-semibold text-white">
+          <h2 className="font-display text-sm font-semibold text-[#DCE4DF]">
             Independent Runtime &amp; Infrastructure Health
           </h2>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-[#AAB6AF]">
             Inference (/simulate) and Neon persistence are decoupled; database unavailability never
             blocks model forecasts.
           </p>
@@ -71,7 +71,7 @@ export const SystemStatusPage: React.FC<SystemStatusPageProps> = ({
           type="button"
           onClick={runLiveChecks}
           disabled={checking}
-          className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-lg bg-[#C7F36B] px-3.5 py-2 text-xs font-semibold text-[#080B0A] shadow-lime-soft hover:bg-[#D9FF89] disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} />
           {checking ? 'Probing...' : 'Run Live Checks'}
@@ -85,10 +85,10 @@ export const SystemStatusPage: React.FC<SystemStatusPageProps> = ({
       )}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-800/90 bg-navy-900/80 p-4 space-y-2">
+        <div className="mv-glass rounded-xl p-4 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="flex items-center gap-2 text-xs font-medium text-slate-300">
-              <Server className="h-4 w-4 text-cyan-400" />
+            <span className="flex items-center gap-2 text-xs font-medium text-[#DCE4DF]">
+              <Server className="h-4 w-4 text-[#C7F36B]" />
               FastAPI Backend
             </span>
             <StatusIndicator
@@ -96,15 +96,15 @@ export const SystemStatusPage: React.FC<SystemStatusPageProps> = ({
               status={apiStatus}
             />
           </div>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[#AAB6AF]">
             Probe RTT: {probeLatencyMs !== null ? `${probeLatencyMs.toFixed(1)} ms` : 'Click Run Live Checks'}
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-800/90 bg-navy-900/80 p-4 space-y-2">
+        <div className="mv-glass rounded-xl p-4 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="flex items-center gap-2 text-xs font-medium text-slate-300">
-              <Cpu className="h-4 w-4 text-emerald-400" />
+            <span className="flex items-center gap-2 text-xs font-medium text-[#DCE4DF]">
+              <Cpu className="h-4 w-4 text-[#C7F36B]" />
               Model &amp; Assets
             </span>
             <StatusIndicator
@@ -112,25 +112,25 @@ export const SystemStatusPage: React.FC<SystemStatusPageProps> = ({
               status={modelStatus}
             />
           </div>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[#AAB6AF]">
             {systemStatus?.model_name ?? 'Active model unavailable'} (
             {systemStatus?.active_variant ?? 'unknown'}) ·{' '}
             {systemStatus?.climatology_loaded ? 'Climatology loaded' : 'Local static+coord conditioning'}
           </p>
           {systemStatus?.architecture_summary && (
-            <p className="font-mono text-[10px] text-slate-400">{systemStatus.architecture_summary}</p>
+            <p className="font-mono text-[10px] text-[#AAB6AF]">{systemStatus.architecture_summary}</p>
           )}
           {systemStatus?.checkpoint_sha256 && (
-            <p className="font-mono text-[10px] text-cyan-300/80">
+            <p className="font-mono text-[10px] text-[#C7F36B]/90">
               SHA-256: {systemStatus.checkpoint_sha256.slice(0, 16)}... · Challenger{' '}
               {systemStatus.challenger_available ? 'ready' : 'not built'}
             </p>
           )}
         </div>
 
-        <div className="rounded-xl border border-slate-800/90 bg-navy-900/80 p-4 space-y-2">
+        <div className="mv-glass rounded-xl p-4 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="flex items-center gap-2 text-xs font-medium text-slate-300">
+            <span className="flex items-center gap-2 text-xs font-medium text-[#DCE4DF]">
               <Database className="h-4 w-4 text-amber-400" />
               Neon PostgreSQL
             </span>
@@ -147,17 +147,17 @@ export const SystemStatusPage: React.FC<SystemStatusPageProps> = ({
               status={dbStatus}
             />
           </div>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[#AAB6AF]">
             {systemStatus?.neon.connected
               ? `Live (${systemStatus.neon.database}) · ${systemStatus.neon.run_count ?? 0} saved runs`
               : systemStatus?.neon.detail || systemStatus?.neon.mode || 'Unknown'}
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-800/90 bg-navy-900/80 p-4 space-y-2">
+        <div className="mv-glass rounded-xl p-4 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="flex items-center gap-2 text-xs font-medium text-slate-300">
-              <Activity className="h-4 w-4 text-violet-400" />
+            <span className="flex items-center gap-2 text-xs font-medium text-[#DCE4DF]">
+              <Activity className="h-4 w-4 text-[#C7F36B]" />
               CPU Simulation Engine
             </span>
             <StatusIndicator
@@ -165,7 +165,7 @@ export const SystemStatusPage: React.FC<SystemStatusPageProps> = ({
               status={lastInferenceMs !== null ? 'operational' : 'untested'}
             />
           </div>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[#AAB6AF]">
             Last run: {lastInferenceMs !== null ? `${lastInferenceMs.toFixed(1)} ms` : 'None yet'}
             {lastSimAt ? ` · ${new Date(lastSimAt).toLocaleTimeString()}` : ''}
           </p>

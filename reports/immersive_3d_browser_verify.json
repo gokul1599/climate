@@ -1,0 +1,16 @@
+{
+  "executed_utc": "2026-11-27T02:41:38.002Z",
+  "checks": {
+    "ink_black_bg": true,
+    "overview_kpi_layer_sync": true,
+    "webgl_canvas_rendered": true,
+    "location_pins_rendered": true,
+    "difference_mode_3d": true,
+    "toggle_to_2d_works": true,
+    "mobile_overflow_px": 0,
+    "mobile_no_overflow": true
+  },
+  "console_errors": [],
+  "page_errors": [],
+  "failed_requests": []
+}

@@ -1,6 +1,10 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Pause, Play, SkipBack, SkipForward } from 'lucide-react';
 import { PlaybackSpeed } from '../types/climate';
+import {
+  generateRollingForecastDates,
+  RollingForecastDay,
+} from '../utils/rollingTimeline';
 
 export const PLAYBACK_SPEEDS: PlaybackSpeed[] = [
   { label: '1×', intervalMs: 1200 },
@@ -12,6 +16,7 @@ interface ForecastPlaybackControlsProps {
   dayIdx: number; // -1 = D0 input state, 0..maxDay = D1..D10
   maxDayIdx?: number;
   allowD0?: boolean;
+  rollingDays?: RollingForecastDay[];
   onChangeDay: (d: number) => void;
   isSimulating?: boolean;
   reducedMotion?: boolean;
@@ -22,6 +27,7 @@ export const ForecastPlaybackControls: React.FC<ForecastPlaybackControlsProps> =
   dayIdx,
   maxDayIdx = 9,
   allowD0 = false,
+  rollingDays,
   onChangeDay,
   isSimulating = false,
   reducedMotion = false,
@@ -96,16 +102,22 @@ export const ForecastPlaybackControls: React.FC<ForecastPlaybackControlsProps> =
     onChangeDay(Math.min(maxDayIdx, dayIdx + 1));
   };
 
+  const effectiveDays =
+    rollingDays && rollingDays.length >= maxDayIdx + 1
+      ? rollingDays
+      : generateRollingForecastDates(new Date(), maxDayIdx + 1);
+  const activeDay = dayIdx >= 0 ? effectiveDays[dayIdx] : undefined;
+
   const dayLabel =
     dayIdx < 0
       ? 'D0 Input State (Initialization — Not a Forecast)'
-      : `Forecast Day ${dayIdx + 1} of ${maxDayIdx + 1}`;
+      : activeDay
+        ? `Forecast Day ${dayIdx + 1} of ${maxDayIdx + 1} · ${activeDay.longDate}`
+        : `Forecast Day ${dayIdx + 1} of ${maxDayIdx + 1}`;
 
   return (
     <div
-      className={`rounded-xl border border-slate-800/90 bg-slate-950/70 ${
-        compact ? 'p-3' : 'p-3.5'
-      } space-y-2.5`}
+      className={`mv-glass rounded-xl ${compact ? 'p-3' : 'p-3.5'} space-y-2.5`}
       role="group"
       aria-label="Forecast timeline playback controls"
     >
@@ -116,7 +128,7 @@ export const ForecastPlaybackControls: React.FC<ForecastPlaybackControlsProps> =
             onClick={handlePrev}
             disabled={dayIdx <= minIdx || isSimulating}
             aria-label="Previous day"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[rgba(220,228,223,0.16)] bg-[#111815] text-[#DCE4DF] hover:border-[#C7F36B]/45 hover:bg-[rgba(220,228,223,0.08)] disabled:opacity-40"
           >
             <SkipBack className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -125,7 +137,11 @@ export const ForecastPlaybackControls: React.FC<ForecastPlaybackControlsProps> =
             type="button"
             onClick={handleTogglePlay}
             disabled={isSimulating}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40"
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors disabled:opacity-40 ${
+              playing
+                ? 'border-[#C7F36B] bg-[#C7F36B] text-[#080B0A]'
+                : 'border-[#C7F36B]/45 bg-[#C7F36B]/14 text-[#C7F36B] hover:bg-[#C7F36B]/24'
+            }`}
           >
             {playing ? (
               <>
@@ -145,13 +161,13 @@ export const ForecastPlaybackControls: React.FC<ForecastPlaybackControlsProps> =
             onClick={handleNext}
             disabled={dayIdx >= maxDayIdx || isSimulating}
             aria-label="Next day"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[rgba(220,228,223,0.16)] bg-[#111815] text-[#DCE4DF] hover:border-[#C7F36B]/45 hover:bg-[rgba(220,228,223,0.08)] disabled:opacity-40"
           >
             <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
 
           <div
-            className="ml-1 inline-flex items-center rounded-lg border border-slate-800 bg-slate-900/90 p-0.5"
+            className="ml-1 inline-flex items-center rounded-lg border border-[rgba(220,228,223,0.14)] bg-[#080B0A] p-0.5"
             role="group"
             aria-label="Playback speed"
           >
@@ -161,10 +177,10 @@ export const ForecastPlaybackControls: React.FC<ForecastPlaybackControlsProps> =
                 type="button"
                 onClick={() => setSpeed(sp.label)}
                 aria-pressed={speed === sp.label}
-                className={`rounded-md px-2 py-1 text-[11px] font-mono transition-colors ${
+                className={`rounded-md px-2 py-1 font-mono text-[11px] transition-colors ${
                   speed === sp.label
-                    ? 'bg-cyan-500/25 text-cyan-200 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[#C7F36B]/20 font-semibold text-[#C7F36B]'
+                    : 'text-[#AAB6AF] hover:text-[#DCE4DF]'
                 }`}
               >
                 {sp.label}
@@ -176,12 +192,14 @@ export const ForecastPlaybackControls: React.FC<ForecastPlaybackControlsProps> =
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <label
             htmlFor={sliderId}
-            className={`font-semibold ${dayIdx < 0 ? 'text-amber-300' : 'text-cyan-300'}`}
+            className={`font-semibold tabular-nums ${
+              dayIdx < 0 ? 'text-amber-300' : 'text-[#C7F36B]'
+            }`}
           >
             {dayLabel}
           </label>
           {reducedMotion && (
-            <span className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-400">
+            <span className="rounded border border-[rgba(220,228,223,0.16)] px-1.5 py-0.5 text-[10px] text-[#AAB6AF]">
               Reduced motion
             </span>
           )}
@@ -200,10 +218,10 @@ export const ForecastPlaybackControls: React.FC<ForecastPlaybackControlsProps> =
           setPlaying(false);
           onChangeDay(Number(e.target.value));
         }}
-        className="w-full cursor-pointer accent-cyan-400"
+        className="w-full cursor-pointer accent-[#C7F36B]"
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400">
+      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[#AAB6AF]">
         {allowD0 && (
           <button
             type="button"
@@ -215,31 +233,41 @@ export const ForecastPlaybackControls: React.FC<ForecastPlaybackControlsProps> =
             title="Latest input state (init_states[-1]), not a model prediction"
             className={`rounded px-1.5 py-0.5 font-mono transition-colors ${
               dayIdx === -1
-                ? 'border border-amber-500/50 bg-amber-500/20 text-amber-200 font-semibold'
-                : 'text-amber-300/75 hover:bg-slate-800 hover:text-amber-200'
+                ? 'border border-amber-400/50 bg-amber-400/18 font-semibold text-amber-200'
+                : 'text-amber-300/80 hover:bg-[rgba(220,228,223,0.07)] hover:text-amber-200'
             }`}
           >
             D0 Init
           </button>
         )}
-        {Array.from({ length: maxDayIdx + 1 }, (_, d) => (
-          <button
-            key={d}
-            type="button"
-            onClick={() => {
-              setPlaying(false);
-              onChangeDay(d);
-            }}
-            aria-current={dayIdx === d ? 'step' : undefined}
-            className={`rounded px-1.5 py-0.5 font-mono transition-colors ${
-              dayIdx === d
-                ? 'border border-cyan-500/40 bg-cyan-500/20 text-cyan-200 font-semibold'
-                : 'hover:bg-slate-800 hover:text-slate-200'
-            }`}
-          >
-            D{d + 1}
-          </button>
-        ))}
+        {Array.from({ length: maxDayIdx + 1 }, (_, d) => {
+          const dayObj = effectiveDays[d];
+          return (
+            <button
+              key={d}
+              type="button"
+              onClick={() => {
+                setPlaying(false);
+                onChangeDay(d);
+              }}
+              aria-current={dayIdx === d ? 'step' : undefined}
+              aria-label={dayObj ? dayObj.dayWithDate : `Day ${d + 1}`}
+              title={dayObj ? `${dayObj.dayWithDate} (${dayObj.isoDate})` : `Day ${d + 1}`}
+              className={`flex flex-col items-center rounded px-1.5 py-1 font-mono leading-tight transition-colors ${
+                dayIdx === d
+                  ? 'border border-[#C7F36B]/50 bg-[#C7F36B]/18 font-semibold text-[#C7F36B]'
+                  : 'hover:bg-[rgba(220,228,223,0.07)] hover:text-[#DCE4DF]'
+              }`}
+            >
+              <span>D{d + 1}</span>
+              {dayObj && (
+                <span className="text-[9px] font-normal opacity-80 whitespace-nowrap">
+                  {dayObj.shortDate}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
     </div>
   );

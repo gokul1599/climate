@@ -15,18 +15,18 @@ export const RegionalImpactTable: React.FC<RegionalImpactTableProps> = ({
   onSelectRegion,
 }) => {
   return (
-    <div className="rounded-xl border border-slate-800/90 bg-navy-900/80 p-4">
+    <div className="mv-glass rounded-xl p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-xs font-semibold text-slate-100 sm:text-sm">
+          <h3 className="font-display text-xs font-semibold text-[#DCE4DF] sm:text-sm">
             Regional Monsoon Stress &amp; Impact Indicators (Model-Derived)
           </h3>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-[#AAB6AF]">
             Derived strictly from live model rollouts across 6 Indian sub-regions — includes exploratory
             apparent-temperature proxy; not operational disaster warnings.
           </p>
         </div>
-        <span className="rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[10px] text-slate-300">
+        <span className="rounded-full border border-[rgba(220,228,223,0.16)] bg-[#080B0A] px-2.5 py-0.5 text-[10px] text-[#AAB6AF]">
           Click a row to highlight region on map
         </span>
       </div>
@@ -37,7 +37,7 @@ export const RegionalImpactTable: React.FC<RegionalImpactTableProps> = ({
             Regional monsoon stress and impact indicators across six Indian sub-regions
           </caption>
           <thead>
-            <tr className="border-b border-slate-800 text-[11px] text-slate-400">
+            <tr className="border-b border-[rgba(220,228,223,0.14)] text-[11px] text-[#AAB6AF]">
               <th scope="col" className="py-2 pr-3">Region</th>
               <th scope="col" className="py-2 px-2 text-right">Cells</th>
               <th scope="col" className="py-2 px-3 text-right">Prime Rain (mm/d)</th>
@@ -55,7 +55,7 @@ export const RegionalImpactTable: React.FC<RegionalImpactTableProps> = ({
               <th scope="col" className="py-2 pl-3 text-right">Strong Wind (&gt;=10 m/s)</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="divide-y divide-[rgba(220,228,223,0.08)]">
             {indicators.map((r) => {
               const isSelected = r.region === selectedRegion;
               const streakNorm = r.normalPersistentHeavyStreak ?? 0;
@@ -69,19 +69,19 @@ export const RegionalImpactTable: React.FC<RegionalImpactTableProps> = ({
                   key={r.region}
                   onClick={() => onSelectRegion(r.region)}
                   className={`cursor-pointer transition ${
-                    isSelected ? 'bg-emerald-500/10' : 'hover:bg-slate-800/40'
+                    isSelected ? 'bg-[#C7F36B]/10' : 'hover:bg-[rgba(220,228,223,0.04)]'
                   }`}
                 >
-                  <td className="py-2.5 pr-3 font-medium text-slate-100">
+                  <td className="py-2.5 pr-3 font-medium text-[#DCE4DF]">
                     <span className="inline-flex items-center gap-1.5">
                       {isSelected && (
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#C7F36B]" aria-hidden="true" />
                       )}
                       {r.region}
                     </span>
                   </td>
-                  <td className="py-2.5 px-2 text-right font-mono text-slate-400">{r.gridCells}</td>
-                  <td className="py-2.5 px-3 text-right font-mono text-cyan-300">
+                  <td className="py-2.5 px-2 text-right font-mono text-[#9EB0A6]">{r.gridCells}</td>
+                  <td className="py-2.5 px-3 text-right font-mono text-[#C7F36B]">
                     {r.normalMeanTp.toFixed(2)}
                   </td>
                   {hasPerturbation && (
@@ -91,34 +91,34 @@ export const RegionalImpactTable: React.FC<RegionalImpactTableProps> = ({
                       </td>
                       <td
                         className={`py-2.5 px-3 text-right font-mono font-medium ${
-                          r.deltaTp >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                          r.deltaTp >= 0 ? 'text-[#C7F36B]' : 'text-rose-400'
                         }`}
                       >
                         {r.deltaTp >= 0 ? '+' : ''}
                         {r.deltaTp.toFixed(3)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                      <td className="py-2.5 px-3 text-right font-mono text-[#AAB6AF]">
                         {r.deltaT2m >= 0 ? '+' : ''}
                         {r.deltaT2m.toFixed(3)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                      <td className="py-2.5 px-3 text-right font-mono text-[#AAB6AF]">
                         {r.deltaWind >= 0 ? '+' : ''}
                         {r.deltaWind.toFixed(3)}
                       </td>
                     </>
                   )}
-                  <td className="py-2.5 px-3 text-right font-mono text-slate-200">
+                  <td className="py-2.5 px-3 text-right font-mono text-[#DCE4DF]">
                     {hasPerturbation
                       ? `${r.normalHeavyCells} (${(r.normalHeavyExposurePct ?? 0).toFixed(1)}%) → ${r.perturbedHeavyCells} (${(r.perturbedHeavyExposurePct ?? 0).toFixed(1)}%)`
                       : `${r.normalHeavyCells} (${(r.normalHeavyExposurePct ?? 0).toFixed(1)}%)`}
                   </td>
-                  <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                  <td className="py-2.5 px-3 text-right font-mono text-[#AAB6AF]">
                     {hasPerturbation ? `${streakNorm}d → ${streakPert}d` : `${streakNorm}d`}
                   </td>
                   <td className="py-2.5 px-3 text-right font-mono text-amber-200">
                     {hasPerturbation ? `${heatNorm.toFixed(1)} → ${heatPert.toFixed(1)}` : heatNorm.toFixed(1)}
                   </td>
-                  <td className="py-2.5 pl-3 text-right font-mono text-slate-300">
+                  <td className="py-2.5 pl-3 text-right font-mono text-[#AAB6AF]">
                     {hasPerturbation ? `${windNorm} → ${windPert}` : windNorm}
                   </td>
                 </tr>
@@ -127,7 +127,7 @@ export const RegionalImpactTable: React.FC<RegionalImpactTableProps> = ({
           </tbody>
         </table>
       </div>
-      <p className="mt-2.5 text-[10px] text-slate-400">
+      <p className="mt-2.5 text-[10px] text-[#9EB0A6]">
         *Heat-Stress Proxy is an unvalidated apparent-temperature indicator (T_c + 0.33·0.65·tcwv − 0.70·|V| − 4.0) for exploratory scenario delta screening only.
       </p>
     </div>

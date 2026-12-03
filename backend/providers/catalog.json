@@ -1,0 +1,57 @@
+{
+  "providers": {
+    "imd-india": {
+      "display_name": "India Meteorological Department (Official API Portal)",
+      "docs_url": "https://api.imd.gov.in/public/api_reference.html",
+      "portal_url": "https://api.imd.gov.in/public/index.php",
+      "base_url": "https://api.imd.gov.in",
+      "endpoints": {
+        "current": "/api/v1/current",
+        "city_forecast": "/api/v1/cityforecast",
+        "latlon_forecast": "/api/v1/latlonforecast",
+        "district_warnings": "/api/v1/district_warnings",
+        "district_nowcast": "/api/v1/district_nowcast",
+        "subdivision_warnings": "/api/v1/subdivision_warnings"
+      },
+      "license_id": "IMD-Portal-Terms",
+      "attribution": "India Meteorological Department (IMD), Ministry of Earth Sciences, Govt. of India",
+      "commercial_allowed": null,
+      "archive_redistribution_allowed": false,
+      "auth": "bearer_jwt_plus_static_ip_whitelist"
+    },
+    "noaa-gfs": {
+      "display_name": "NOAA / NCEP Global Forecast System (GFS 0.25°)",
+      "docs_url": "https://nomads.ncep.noaa.gov/",
+      "nomads_filter_url": "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl",
+      "aws_s3_base_url": "https://noaa-gfs-bdp-pds.s3.amazonaws.com",
+      "license_id": "US-Gov-Public-Domain",
+      "attribution": "NOAA / NCEP Global Forecast System (GFS 0.25° Open Data)",
+      "commercial_allowed": true,
+      "archive_redistribution_allowed": true,
+      "auth": "none"
+    },
+    "ecmwf-open-data": {
+      "display_name": "ECMWF Open Data (IFS & AIFS 0.25°)",
+      "docs_url": "https://www.ecmwf.int/en/forecasts/datasets/open-data-0",
+      "ecpds_base_url": "https://data.ecmwf.int/forecasts",
+      "aws_s3_base_url": "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
+      "license_id": "CC-BY-4.0",
+      "attribution": "Contains modified ECMWF Open Data forecast data (CC BY 4.0)",
+      "commercial_allowed": true,
+      "archive_redistribution_allowed": true,
+      "auth": "none"
+    },
+    "open-meteo": {
+      "display_name": "Open-Meteo Multi-Model Comparator (Optional Non-Commercial Eval)",
+      "docs_url": "https://open-meteo.com/en/docs",
+      "terms_url": "https://open-meteo.com/en/terms",
+      "forecast_url": "https://api.open-meteo.com/v1/forecast",
+      "commercial_forecast_url": "https://customer-api.open-meteo.com/v1/forecast",
+      "license_id": "CC-BY-4.0-NonCommercial-FreeTier",
+      "attribution": "Weather data by Open-Meteo.com (CC BY 4.0; Free API restricted to non-commercial use)",
+      "commercial_allowed": false,
+      "archive_redistribution_allowed": false,
+      "auth": "optional_commercial_apikey"
+    }
+  }
+}

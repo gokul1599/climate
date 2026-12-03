@@ -4,73 +4,82 @@ import { PaletteKind } from '../types/climate';
 export function samplePaletteColor(t: number, palette: PaletteKind): string {
   const c = Math.max(0, Math.min(1, t));
   if (palette === 'diverging') {
-    // Blue (#2563eb) -> Slate (#1e293b) -> Red/Amber (#ef4444)
+    // Symmetric diverging: cool cobalt (#4F9EFF) <-> dark ink neutral (#161D1A) <-> warm coral-amber (#F27D42)
     if (c < 0.5) {
       const u = c * 2;
-      return `rgb(${Math.round(37 + u * (30 - 37))},${Math.round(99 + u * (41 - 99))},${Math.round(
-        235 + u * (59 - 235),
+      return `rgb(${Math.round(79 + u * (22 - 79))},${Math.round(158 + u * (29 - 158))},${Math.round(
+        255 + u * (26 - 255),
       )})`;
     }
     const u = (c - 0.5) * 2;
-    return `rgb(${Math.round(30 + u * (239 - 30))},${Math.round(41 + u * (68 - 41))},${Math.round(
-      59 + u * (68 - 59),
+    return `rgb(${Math.round(22 + u * (242 - 22))},${Math.round(29 + u * (125 - 29))},${Math.round(
+      26 + u * (66 - 26),
     )})`;
   }
   if (palette === 'thermal') {
-    // Deep indigo -> teal -> amber -> crimson
+    // Cool midnight navy -> teal -> warm amber -> ember coral
     if (c < 0.35) {
       const u = c / 0.35;
-      return `rgb(${Math.round(15 + u * 16)},${Math.round(23 + u * 95)},${Math.round(66 + u * 84)})`;
+      return `rgb(${Math.round(16 + u * 16)},${Math.round(36 + u * 70)},${Math.round(54 + u * 66)})`;
     }
     if (c < 0.7) {
       const u = (c - 0.35) / 0.35;
-      return `rgb(${Math.round(31 + u * 214)},${Math.round(118 + u * 40)},${Math.round(150 - u * 139)})`;
+      return `rgb(${Math.round(32 + u * 180)},${Math.round(106 + u * 55)},${Math.round(120 - u * 49)})`;
     }
     const u = (c - 0.7) / 0.3;
-    return `rgb(${Math.round(245 - u * 25)},${Math.round(158 - u * 120)},${Math.round(11 + u * 27)})`;
+    return `rgb(${Math.round(212 + u * 17)},${Math.round(161 - u * 70)},${Math.round(71 - u * 11)})`;
   }
   if (palette === 'precip') {
-    // Dry slate -> cyan -> deep blue -> bright violet
-    if (c < 0.35) {
-      const u = c / 0.35;
-      return `rgb(${Math.round(12 + u * 2)},${Math.round(22 + u * 94)},${Math.round(44 + u * 124)})`;
+    // Hydrometeorological sequential: slate charcoal -> deep teal -> cobalt azure -> luminous cyan
+    if (c < 0.33) {
+      const u = c / 0.33;
+      return `rgb(${Math.round(14 + u * 4)},${Math.round(23 + u * 59)},${Math.round(25 + u * 75)})`;
     }
-    if (c < 0.7) {
-      const u = (c - 0.35) / 0.35;
-      return `rgb(${Math.round(14 + u * 45)},${Math.round(116 + u * 54)},${Math.round(168 + u * 78)})`;
+    if (c < 0.68) {
+      const u = (c - 0.33) / 0.35;
+      return `rgb(${Math.round(18 + u * 16)},${Math.round(82 + u * 64)},${Math.round(100 + u * 79)})`;
     }
-    const u = (c - 0.7) / 0.3;
-    return `rgb(${Math.round(59 + u * 133)},${Math.round(170 - u * 60)},${Math.round(246 - u * 10)})`;
+    const u = (c - 0.68) / 0.32;
+    return `rgb(${Math.round(34 + u * 80)},${Math.round(146 + u * 82)},${Math.round(179 + u * 69)})`;
   }
   if (palette === 'wind') {
-    // Teal-blue negative -> neutral slate -> amber positive
-    if (c < 0.5) {
-      const u = c * 2;
-      return `rgb(${Math.round(14 + u * 16)},${Math.round(116 - u * 75)},${Math.round(144 - u * 85)})`;
+    // Kinetic airflow speed: deep obsidian-indigo -> steel blue -> teal -> warm jet-stream gold
+    if (c < 0.4) {
+      const u = c / 0.4;
+      return `rgb(${Math.round(17 + u * 38)},${Math.round(23 + u * 63)},${Math.round(38 + u * 92)})`;
     }
-    const u = (c - 0.5) * 2;
-    return `rgb(${Math.round(30 + u * 215)},${Math.round(41 + u * 117)},${Math.round(59 - u * 48)})`;
+    if (c < 0.75) {
+      const u = (c - 0.4) / 0.35;
+      return `rgb(${Math.round(55 + u * 29)},${Math.round(86 + u * 95)},${Math.round(130 + u * 39)})`;
+    }
+    const u = (c - 0.75) / 0.25;
+    return `rgb(${Math.round(84 + u * 156)},${Math.round(181 + u * 37)},${Math.round(169 - u * 57)})`;
   }
   if (palette === 'pressure') {
-    // Cool navy -> sky -> warm sand
+    // Isobaric pressure: deep steel-indigo -> cool slate -> silver mist -> pearl silverglass
     if (c < 0.5) {
       const u = c * 2;
-      return `rgb(${Math.round(15 + u * 41)},${Math.round(23 + u * 166)},${Math.round(42 + u * 206)})`;
+      return `rgb(${Math.round(20 + u * 41)},${Math.round(25 + u * 55)},${Math.round(35 + u * 75)})`;
     }
     const u = (c - 0.5) * 2;
-    return `rgb(${Math.round(56 + u * 194)},${Math.round(189 + u * 15)},${Math.round(248 - u * 170)})`;
+    return `rgb(${Math.round(61 + u * 168)},${Math.round(80 + u * 156)},${Math.round(110 + u * 122)})`;
   }
-  // moisture: slate -> emerald -> cyan
-  if (c < 0.5) {
-    const u = c * 2;
-    return `rgb(${Math.round(12 + u * 4)},${Math.round(25 + u * 140)},${Math.round(50 + u * 80)})`;
+  // moisture (tcwv): arid slate -> deep emerald-teal -> jade -> seafoam
+  if (c < 0.45) {
+    const u = c / 0.45;
+    return `rgb(${Math.round(19 + u * 12)},${Math.round(26 + u * 70)},${Math.round(23 + u * 59)})`;
   }
-  const u = (c - 0.5) * 2;
-  return `rgb(${Math.round(16 + u * 18)},${Math.round(165 + u * 46)},${Math.round(130 + u * 108)})`;
+  if (c < 0.78) {
+    const u = (c - 0.45) / 0.33;
+    return `rgb(${Math.round(31 + u * 17)},${Math.round(96 + u * 72)},${Math.round(82 + u * 44)})`;
+  }
+  const u = (c - 0.78) / 0.22;
+  return `rgb(${Math.round(48 + u * 103)},${Math.round(168 + u * 72)},${Math.round(126 + u * 75)})`;
 }
 
 interface MapLegendProps {
   minVal: number;
+  meanVal?: number;
   maxVal: number;
   unit: string;
   digits?: number;
@@ -80,6 +89,7 @@ interface MapLegendProps {
 
 export const MapLegend: React.FC<MapLegendProps> = ({
   minVal,
+  meanVal,
   maxVal,
   unit,
   digits = 2,
@@ -90,26 +100,24 @@ export const MapLegend: React.FC<MapLegendProps> = ({
   const midVal = (minVal + maxVal) / 2;
 
   return (
-    <div className="mt-2.5 space-y-1">
+    <div className="mt-2.5 space-y-1.5">
       <div
-        className="h-2 w-full rounded-full border border-slate-800"
+        className="h-2.5 w-full rounded-full border border-[rgba(220,228,223,0.16)]"
         style={{ background: `linear-gradient(to right, ${stops.join(', ')})` }}
         aria-hidden="true"
       />
-      <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] tabular-nums text-[#AAB6AF]">
         <span>
-          {minVal.toFixed(digits)} {unit}
+          Min {minVal.toFixed(digits)} {unit}
+        </span>
+        <span className="text-[#DCE4DF]">
+          {meanVal !== undefined ? `Mean ${meanVal.toFixed(digits)}` : `Mid ${midVal.toFixed(digits)}`} {unit}
         </span>
         <span>
-          {midVal.toFixed(digits)} {unit}
-        </span>
-        <span>
-          {maxVal.toFixed(digits)} {unit}
+          Max {maxVal.toFixed(digits)} {unit}
         </span>
       </div>
-      {scaleLabel && (
-        <div className="text-[10px] text-slate-400">{scaleLabel}</div>
-      )}
+      {scaleLabel && <div className="text-[10px] text-[#9EB0A6]">{scaleLabel}</div>}
     </div>
   );
 };

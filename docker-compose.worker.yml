@@ -1,0 +1,17 @@
+services:
+  monsoonverse-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: monsoonverse-linux-worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - MONSOONVERSE_ENV=production
+      - MONSOONVERSE_OBJECT_STORE_DIR=/data/object_store
+    volumes:
+      - monsoonverse_artifacts:/data/object_store
+
+volumes:
+  monsoonverse_artifacts:

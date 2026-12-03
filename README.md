@@ -34,7 +34,7 @@ Three model variants live side-by-side with instant runtime switching via `MONSO
 
 ## 3. Interactive Product Dashboard (`dashboard/`)
 
-9-page responsive React + TypeScript application (`Overview`, `Scenario Lab`, `Spatial Analytics`, `Region Comparison`, `Impact Explorer`, `Model Performance`, `Saved Simulations`, `Data & Methodology`, `System Status`):
+9-page responsive React + TypeScript application (`Overview`, `Forecast Studio`, `Scenario Lab`, `Impact Explorer`, `Saved Simulations`, `Model Performance`, `Data & Methodology`, `System Status`, `Settings`):
 - Scientific display conversions (`t2m` in `°C`, `msl` in `hPa`, combined wind speed + airflow-toward vector overlay, `tp` mm/day, `tcwv` kg/m²) while preserving exact SI/physical units on `/simulate`.
 - Side-by-side Prime vs Multiverse vs Difference comparison with identical Prime/Multiverse value ranges, symmetric zero-centered difference scale, synchronized zoom (`1.0×`–`3.0×`), playback timeline (`D0 Init` + `D1..D10`, `1×/2×/4×`), and interactive 6-variable `GridCellInspector`.
 - Custom R1 JSON scenario sandbox, Regional Monsoon Stress Explorer (heavy-rain exposure, persistent rain streaks, explicitly badged unvalidated apparent heat-stress proxy, strong-wind exposure), empirical out-of-sample residual bands (`p05`–`p95`), CSV/JSON/PNG/PDF exports, and WCAG 2 A/AA verified UI.

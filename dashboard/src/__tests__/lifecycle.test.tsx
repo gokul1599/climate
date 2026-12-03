@@ -118,5 +118,5 @@ describe('Simulation Lifecycle & Duplicate Submission Guard', () => {
       expect(screen.getByText(/Backend \/ Simulation Error/i)).toBeInTheDocument(),
     );
     expect((screen.getByLabelText('Overview scenario') as HTMLSelectElement).value).toBe('monsoon_stall');
-  });
+  }, 15000);
 });

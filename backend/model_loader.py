@@ -5,10 +5,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from ml.inference import MonsoonPredictor
-from ml.local_resnet_v3.inference import LocalResNetV3Predictor
+if TYPE_CHECKING:
+    from ml.inference import MonsoonPredictor
+    from ml.local_resnet_v3.inference import LocalResNetV3Predictor
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 _PREDICTOR: MonsoonPredictor | LocalResNetV3Predictor | None = None
@@ -68,10 +69,14 @@ def required_asset_paths(variant: str | None = None) -> list[Path]:
 def create_predictor(variant: str | None = None) -> MonsoonPredictor | LocalResNetV3Predictor:
     v = resolve_variant(variant)
     if v in ("local_resnet_v4", "local_resnet_v3"):
+        from ml.local_resnet_v3.inference import LocalResNetV3Predictor
+
         cand_dir = ROOT_DIR / "artifacts" / v
         if (cand_dir / "model.pt").is_file() and (cand_dir / "norm_stats.json").is_file():
             return LocalResNetV3Predictor(artifacts_dir=cand_dir)
         raise FileNotFoundError(f"Requested {v} artifacts not found under {cand_dir}")
+    from ml.inference import MonsoonPredictor
+
     return MonsoonPredictor(artifacts_dir=ROOT_DIR / "artifacts")
 
 
@@ -98,7 +103,20 @@ def load_predictor(variant: str | None = None) -> MonsoonPredictor | LocalResNet
 
 def get_model_info() -> dict[str, Any]:
     """Return active model identity, architecture summary, and SHA-256 provenance."""
-    pred = load_predictor()
+    torch_runtime_available = True
+    runtime_error: str | None = None
+    try:
+        pred: Any = load_predictor()
+    except (OSError, ImportError) as exc:
+        torch_runtime_available = False
+        runtime_error = str(exc)
+        pred = None
+        global _ACTIVE_VARIANT, _ACTIVE_SHA256, _ACTIVE_MANIFEST
+        _ACTIVE_VARIANT = resolve_variant(None)
+        ckpt_p, man_p = _metadata_paths(_ACTIVE_VARIANT)
+        _ACTIVE_SHA256 = hashlib.sha256(ckpt_p.read_bytes()).hexdigest() if ckpt_p.is_file() else None
+        _ACTIVE_MANIFEST = json.loads(man_p.read_text(encoding="utf-8")) if man_p.is_file() else None
+
     art = ROOT_DIR / "artifacts"
     challenger_ready = (art / "local_resnet_v4" / "model.pt").is_file() or (art / "local_resnet_v3" / "model.pt").is_file()
 
@@ -118,5 +136,7 @@ def get_model_info() -> dict[str, Any]:
         "architecture_summary": arch_summary,
         "checkpoint_sha256": _ACTIVE_SHA256,
         "challenger_available": challenger_ready,
+        "torch_runtime_available": torch_runtime_available,
+        "runtime_error": runtime_error,
         "manifest": _ACTIVE_MANIFEST,
     }

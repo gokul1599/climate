@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildPerturbation,
   checkHealth,
@@ -16,7 +16,16 @@ import {
   saveSimulationRun,
   SCENARIOS,
 } from './services/api';
-import { getDisplayLayer } from './utils/climateDisplay';
+import { getDisplayLayer, getStateFrameForDay } from './utils/climateDisplay';
+import {
+  buildLocationWeatherSnapshots,
+  mapParsedLocations,
+} from './utils/locationGridMapper';
+import { ParsedLocationQuery, parseLocationQuery } from './utils/locationParser';
+import {
+  generateRollingForecastDates,
+  useRollingForecastDates,
+} from './utils/rollingTimeline';
 import {
   AppSettings,
   CustomExperimentPayload,
@@ -25,6 +34,8 @@ import {
   DisplayLayerKey,
   EvaluationBundle,
   GridCellSelection,
+  LocationExportRecord,
+  LocationMapMarker,
   MapViewportState,
   NavSection,
   SampleWindow,
@@ -36,17 +47,76 @@ import {
 } from './types/climate';
 import { AppShell } from './components/AppShell';
 import { ErrorState } from './components/ErrorState';
-import { ExportDialog } from './components/ExportDialog';
 import { NotificationToast } from './components/NotificationToast';
 import { OverviewPage } from './pages/OverviewPage';
-import { ForecastStudioPage } from './pages/ForecastStudioPage';
-import { ScenarioLabPage } from './pages/ScenarioLabPage';
-import { ImpactExplorerPage } from './pages/ImpactExplorerPage';
-import { SavedSimulationsPage } from './pages/SavedSimulationsPage';
-import { ModelPerformancePage } from './pages/ModelPerformancePage';
-import { DataMethodologyPage } from './pages/DataMethodologyPage';
-import { SystemStatusPage } from './pages/SystemStatusPage';
-import { SettingsPage } from './pages/SettingsPage';
+
+const ExportDialog = lazy(() =>
+  import('./components/ExportDialog').then((m) => ({ default: m.ExportDialog })),
+);
+
+const ForecastStudioPage = lazy(() =>
+  import('./pages/ForecastStudioPage').then((m) => ({ default: m.ForecastStudioPage })),
+);
+const ScenarioLabPage = lazy(() =>
+  import('./pages/ScenarioLabPage').then((m) => ({ default: m.ScenarioLabPage })),
+);
+const ImpactExplorerPage = lazy(() =>
+  import('./pages/ImpactExplorerPage').then((m) => ({ default: m.ImpactExplorerPage })),
+);
+const SavedSimulationsPage = lazy(() =>
+  import('./pages/SavedSimulationsPage').then((m) => ({ default: m.SavedSimulationsPage })),
+);
+const ModelPerformancePage = lazy(() =>
+  import('./pages/ModelPerformancePage').then((m) => ({ default: m.ModelPerformancePage })),
+);
+const DataMethodologyPage = lazy(() =>
+  import('./pages/DataMethodologyPage').then((m) => ({ default: m.DataMethodologyPage })),
+);
+const SystemStatusPage = lazy(() =>
+  import('./pages/SystemStatusPage').then((m) => ({ default: m.SystemStatusPage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const OperationalWeatherPage = lazy(() =>
+  import('./pages/OperationalWeatherPage').then((m) => ({ default: m.OperationalWeatherPage })),
+);
+const ForecastTrustCenterPage = lazy(() =>
+  import('./pages/ForecastTrustCenterPage').then((m) => ({ default: m.ForecastTrustCenterPage })),
+);
+const MonsoonIntelligencePage = lazy(() =>
+  import('./pages/MonsoonIntelligencePage').then((m) => ({ default: m.MonsoonIntelligencePage })),
+);
+const ExtremeEventsPage = lazy(() =>
+  import('./pages/ExtremeEventsPage').then((m) => ({ default: m.ExtremeEventsPage })),
+);
+const HydrologyPage = lazy(() =>
+  import('./pages/HydrologyPage').then((m) => ({ default: m.HydrologyPage })),
+);
+const SoilMoisturePage = lazy(() =>
+  import('./pages/SoilMoisturePage').then((m) => ({ default: m.SoilMoisturePage })),
+);
+const AgriculturePage = lazy(() =>
+  import('./pages/AgriculturePage').then((m) => ({ default: m.AgriculturePage })),
+);
+const EarthTwinPage = lazy(() =>
+  import('./pages/EarthTwinPage').then((m) => ({ default: m.EarthTwinPage })),
+);
+const OceanPage = lazy(() =>
+  import('./pages/OceanPage').then((m) => ({ default: m.OceanPage })),
+);
+const AirQualityPage = lazy(() =>
+  import('./pages/AirQualityPage').then((m) => ({ default: m.AirQualityPage })),
+);
+const NowcastPage = lazy(() =>
+  import('./pages/NowcastPage').then((m) => ({ default: m.NowcastPage })),
+);
+const ExposurePage = lazy(() =>
+  import('./pages/ExposurePage').then((m) => ({ default: m.ExposurePage })),
+);
+const HistoricalDataPage = lazy(() =>
+  import('./pages/HistoricalDataPage').then((m) => ({ default: m.HistoricalDataPage })),
+);
 
 const PAGE_SIZE = 10;
 const SETTINGS_STORAGE_KEY = 'monsoonverse_settings_v1';
@@ -74,6 +144,7 @@ export function App() {
   const [modelName, setModelName] = useState<string | null>(null);
   const [dbStatus, setDbStatus] = useState<DbStatus | null>(null);
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
+  const [weatherLocationKey, setWeatherLocationKey] = useState<string>('mumbai');
 
   const [windows, setWindows] = useState<SampleWindow[]>([]);
   const [windowIdx, setWindowIdx] = useState<number>(0);
@@ -97,6 +168,8 @@ export function App() {
 
   const [selectedRegion, setSelectedRegion] = useState<string>(REGIONS[0].name);
   const [selectedCell, setSelectedCell] = useState<GridCellSelection | null>(null);
+  const [locationQuery, setLocationQuery] = useState<string>('');
+  const [parsedLocationQuery, setParsedLocationQuery] = useState<ParsedLocationQuery | null>(null);
 
   const [savedRuns, setSavedRuns] = useState<SavedSimulationRun[]>([]);
   const [savedTotal, setSavedTotal] = useState<number>(0);
@@ -126,6 +199,17 @@ export function App() {
   };
 
   const studioChartRef = useRef<HTMLDivElement>(null);
+
+  const { rollingDays } = useRollingForecastDates(10, () => {
+    const nextDays = generateRollingForecastDates(new Date(), 10);
+    setDayIdx(0);
+    setNotification({
+      id: Date.now(),
+      kind: 'info',
+      title: 'Rolling Forecast Date Updated',
+      detail: `10-day timeline shifted to ${nextDays[0]?.longDate ?? 'today'} (${nextDays[0]?.shortDate ?? 'D1'}–${nextDays[nextDays.length - 1]?.shortDate ?? 'D10'}).`,
+    });
+  });
 
   const loadSavedRuns = useCallback(
     async (pg = savedPage, q = savedSearch, sc = savedScenarioFilter) => {
@@ -271,7 +355,10 @@ export function App() {
             steps: 10,
             inference_ms: activeMs,
             model_version: modelLabel,
-            configuration: sc === 'custom' ? { customPert } : { officialPreset: sc },
+            configuration:
+              sc === 'custom'
+                ? { customPert, rollingAnchorDate: rollingDays[0]?.isoDate }
+                : { officialPreset: sc, rollingAnchorDate: rollingDays[0]?.isoDate },
             regional_summary: summary,
             anomalies: activePert ? summary : null,
             notes: persistNotes,
@@ -385,7 +472,10 @@ export function App() {
         steps: 10,
         inference_ms: inferenceMs ?? 0,
         model_version: modelName ?? systemStatus?.model_name ?? 'Unknown',
-        configuration: scenario === 'custom' ? { customPert } : { officialPreset: scenario },
+        configuration:
+          scenario === 'custom'
+            ? { customPert, rollingAnchorDate: rollingDays[0]?.isoDate }
+            : { officialPreset: scenario, rollingAnchorDate: rollingDays[0]?.isoDate },
         regional_summary: summary,
         anomalies: perturbedRollout ? summary : null,
         notes,
@@ -424,6 +514,103 @@ export function App() {
     [normalRollout, perturbedRollout],
   );
 
+  const mappedLocations = useMemo(
+    () => (parsedLocationQuery ? mapParsedLocations(parsedLocationQuery.locations) : []),
+    [parsedLocationQuery],
+  );
+
+  const locationMarkers: LocationMapMarker[] = useMemo(
+    () =>
+      mappedLocations
+        .filter((m) => m.inSupportedRegion)
+        .map((m) => ({
+          key: m.key,
+          label: m.canonicalName,
+          state: m.state,
+          role: m.role,
+          requestedLat: m.requestedLat,
+          requestedLon: m.requestedLon,
+          latIdx: m.latIdx,
+          lonIdx: m.lonIdx,
+          cellLat: m.cellLat,
+          cellLon: m.cellLon,
+          distanceKm: m.distanceKm,
+          landSeaMask: m.landSeaMask,
+          confidence: m.confidence,
+          sharedCellWith: m.sharedCellWith,
+        })),
+    [mappedLocations],
+  );
+
+  const safeDayForExport = normalRollout ? Math.min(dayIdx, normalRollout.length - 1) : 0;
+  const activeWindowForExport = windows[windowIdx] ?? null;
+  const primeStateForExport = normalRollout
+    ? getStateFrameForDay(normalRollout, safeDayForExport, activeWindowForExport)
+    : null;
+  const pertStateForExport =
+    perturbedRollout && safeDayForExport >= 0 ? perturbedRollout[safeDayForExport] : null;
+  const locationModeLabel = pertStateForExport
+    ? `Multiverse (${activeScenario.label})`
+    : 'Prime Baseline';
+
+  const queriedLocationExports: LocationExportRecord[] = useMemo(() => {
+    if (!mappedLocations.length) return [];
+    const snaps = buildLocationWeatherSnapshots(
+      mappedLocations,
+      pertStateForExport ?? primeStateForExport,
+      pertStateForExport ? primeStateForExport : null,
+    );
+    return snaps
+      .filter((s) => s.mapping.inSupportedRegion && s.weather !== null)
+      .map(({ mapping: m, weather: w }) => ({
+        canonicalName: m.canonicalName,
+        state: m.state,
+        role: m.role,
+        requestedLat: m.requestedLat,
+        requestedLon: m.requestedLon,
+        latIdx: m.latIdx,
+        lonIdx: m.lonIdx,
+        cellLat: m.cellLat,
+        cellLon: m.cellLon,
+        distanceKm: m.distanceKm,
+        landSeaMask: m.landSeaMask,
+        confidence: m.confidence,
+        temperatureC: w!.temperatureC,
+        rainfallMmDay: w!.rainfallMmDay,
+        windSpeedMs: w!.windSpeedMs,
+        windCompassToward: w!.windCompassToward,
+        windDirectionDeg: w!.windDirectionDeg,
+        u10Ms: w!.u10Ms,
+        v10Ms: w!.v10Ms,
+        pressureHpa: w!.pressureHpa,
+        moistureKgM2: w!.moistureKgM2,
+        deltaTpMmDay: w!.deltas?.rainfallMmDay,
+        deltaT2mC: w!.deltas?.temperatureC,
+        deltaWindMs: w!.deltas?.windSpeedMs,
+        deltaMoistureKgM2: w!.deltas?.moistureKgM2,
+      }));
+  }, [mappedLocations, pertStateForExport, primeStateForExport]);
+
+  const handleSubmitLocationQuery = useCallback((raw: string) => {
+    const parsed = parseLocationQuery(raw);
+    setParsedLocationQuery(parsed);
+    const mapped = mapParsedLocations(parsed.locations).filter((m) => m.inSupportedRegion);
+    if (mapped.length > 0) {
+      const preferred = mapped.find((m) => m.role === 'user') ?? mapped[0];
+      setSelectedCell({
+        latIdx: preferred.latIdx,
+        lonIdx: preferred.lonIdx,
+        lat: preferred.cellLat,
+        lon: preferred.cellLon,
+      });
+    }
+  }, []);
+
+  const handleClearLocationQuery = useCallback(() => {
+    setLocationQuery('');
+    setParsedLocationQuery(null);
+  }, []);
+
   return (
     <AppShell
       activeSection={activeSection}
@@ -451,6 +638,7 @@ export function App() {
           perturbedRollout={perturbedRollout}
           activeWindow={windows[windowIdx] ?? null}
           dayIdx={dayIdx}
+          rollingDays={rollingDays}
           onChangeDay={setDayIdx}
           layerKey={layerKey}
           onChangeLayer={setLayerKey}
@@ -475,153 +663,217 @@ export function App() {
           showGridLines={settings.showGridLines}
           onRunNew={() => executeSimulation(windowIdx, scenario)}
           onNavigate={setActiveSection}
+          locationMarkers={locationMarkers}
         />
       )}
 
-      {activeSection === 'forecast' && (
-        <ForecastStudioPage
-          windows={windows}
-          windowIdx={windowIdx}
-          onChangeWindow={setWindowIdx}
-          layerKey={layerKey}
-          onChangeLayer={setLayerKey}
-          scenario={scenario}
-          scenarioMeta={activeScenario}
-          onChangeScenario={setScenario}
-          dayIdx={dayIdx}
-          onChangeDay={setDayIdx}
-          normalRollout={normalRollout}
-          perturbedRollout={perturbedRollout}
-          loading={loading}
-          reducedMotion={settings.reducedMotion}
-          dbConnected={Boolean(dbStatus?.connected)}
-          selectedRegion={selectedRegion}
-          onSelectRegion={setSelectedRegion}
-          selectedCell={selectedCell}
-          onSelectCell={setSelectedCell}
-          viewport={viewport}
-          onChangeViewport={setViewport}
-          showGeoOverlay={settings.showGeoOverlay}
-          showGridLines={settings.showGridLines}
-          onRun={() => executeSimulation(windowIdx, scenario)}
-          onReset={handleReset}
-          onOpenSave={() => setSaveModalOpen(true)}
-          onOpenExport={() => setExportOpen(true)}
-          chartRef={studioChartRef}
-        />
-      )}
+      <Suspense
+        fallback={
+          <div className="mv-panel rounded-xl p-6 text-xs text-[#AAB6AF]">
+            Loading workspace view…
+          </div>
+        }
+      >
+        {activeSection === 'forecast' && (
+          <ForecastStudioPage
+            windows={windows}
+            windowIdx={windowIdx}
+            onChangeWindow={setWindowIdx}
+            layerKey={layerKey}
+            onChangeLayer={setLayerKey}
+            scenario={scenario}
+            scenarioMeta={activeScenario}
+            onChangeScenario={setScenario}
+            dayIdx={dayIdx}
+            rollingDays={rollingDays}
+            onChangeDay={setDayIdx}
+            normalRollout={normalRollout}
+            perturbedRollout={perturbedRollout}
+            loading={loading}
+            reducedMotion={settings.reducedMotion}
+            dbConnected={Boolean(dbStatus?.connected)}
+            selectedRegion={selectedRegion}
+            onSelectRegion={setSelectedRegion}
+            selectedCell={selectedCell}
+            onSelectCell={setSelectedCell}
+            viewport={viewport}
+            onChangeViewport={setViewport}
+            showGeoOverlay={settings.showGeoOverlay}
+            showGridLines={settings.showGridLines}
+            onRun={() => executeSimulation(windowIdx, scenario)}
+            onReset={handleReset}
+            onOpenSave={() => setSaveModalOpen(true)}
+            onOpenExport={() => setExportOpen(true)}
+            chartRef={studioChartRef}
+            modelName={modelName}
+            lastSimAt={lastSimAt}
+            simError={error}
+            locationQuery={locationQuery}
+            onChangeLocationQuery={setLocationQuery}
+            parsedLocationQuery={parsedLocationQuery}
+            onSubmitLocationQuery={handleSubmitLocationQuery}
+            onClearLocationQuery={handleClearLocationQuery}
+            locationMarkers={locationMarkers}
+          />
+        )}
 
-      {activeSection === 'scenarios' && (
-        <ScenarioLabPage
-          windows={windows}
-          windowIdx={windowIdx}
-          onChangeWindow={setWindowIdx}
-          layerKey={layerKey}
-          onChangeLayer={setLayerKey}
-          scenario={scenario}
-          scenarioMeta={activeScenario}
-          onChangeScenario={setScenario}
-          dayIdx={dayIdx}
-          onChangeDay={setDayIdx}
-          normalRollout={normalRollout}
-          perturbedRollout={perturbedRollout}
-          customPert={customPert}
-          onChangeCustomPert={setCustomPert}
-          indicators={currentIndicators}
-          selectedRegion={selectedRegion}
-          onSelectRegion={setSelectedRegion}
-          selectedCell={selectedCell}
-          onSelectCell={setSelectedCell}
-          viewport={viewport}
-          onChangeViewport={setViewport}
-          loading={loading}
-          simStatus={simStatus}
-          reducedMotion={settings.reducedMotion}
-          dbConnected={Boolean(dbStatus?.connected)}
-          showGeoOverlay={settings.showGeoOverlay}
-          showGridLines={settings.showGridLines}
-          onRun={() => executeSimulation(windowIdx, scenario)}
-          onRunCustomJson={executeCustomJsonExperiment}
-          modelName={modelName}
-          inferenceMs={inferenceMs}
-          simSourceNote={simSourceNote}
-          onReset={handleReset}
-          onOpenSave={() => setSaveModalOpen(true)}
-          onOpenExport={() => setExportOpen(true)}
-          chartRef={studioChartRef}
-        />
-      )}
+        {activeSection === 'scenarios' && (
+          <ScenarioLabPage
+            windows={windows}
+            windowIdx={windowIdx}
+            onChangeWindow={setWindowIdx}
+            layerKey={layerKey}
+            onChangeLayer={setLayerKey}
+            scenario={scenario}
+            scenarioMeta={activeScenario}
+            onChangeScenario={setScenario}
+            dayIdx={dayIdx}
+            rollingDays={rollingDays}
+            onChangeDay={setDayIdx}
+            normalRollout={normalRollout}
+            perturbedRollout={perturbedRollout}
+            customPert={customPert}
+            onChangeCustomPert={setCustomPert}
+            indicators={currentIndicators}
+            selectedRegion={selectedRegion}
+            onSelectRegion={setSelectedRegion}
+            selectedCell={selectedCell}
+            onSelectCell={setSelectedCell}
+            viewport={viewport}
+            onChangeViewport={setViewport}
+            loading={loading}
+            simStatus={simStatus}
+            reducedMotion={settings.reducedMotion}
+            dbConnected={Boolean(dbStatus?.connected)}
+            showGeoOverlay={settings.showGeoOverlay}
+            showGridLines={settings.showGridLines}
+            onRun={() => executeSimulation(windowIdx, scenario)}
+            onRunCustomJson={executeCustomJsonExperiment}
+            modelName={modelName}
+            inferenceMs={inferenceMs}
+            simSourceNote={simSourceNote}
+            onReset={handleReset}
+            onOpenSave={() => setSaveModalOpen(true)}
+            onOpenExport={() => setExportOpen(true)}
+            chartRef={studioChartRef}
+            locationMarkers={locationMarkers}
+          />
+        )}
 
-      {activeSection === 'impact' && (
-        <ImpactExplorerPage
-          normalRollout={normalRollout}
-          perturbedRollout={perturbedRollout}
-          dayIdx={dayIdx}
-          onChangeDay={setDayIdx}
-          scenario={scenario}
-          layerKey={layerKey}
-          selectedRegion={selectedRegion}
-          onSelectRegion={setSelectedRegion}
-          selectedCell={selectedCell}
-          onSelectCell={setSelectedCell}
-          viewport={viewport}
-          onChangeViewport={setViewport}
-          reducedMotion={settings.reducedMotion}
-          showGeoOverlay={settings.showGeoOverlay}
-          showGridLines={settings.showGridLines}
-        />
-      )}
+        {activeSection === 'impact' && (
+          <ImpactExplorerPage
+            normalRollout={normalRollout}
+            perturbedRollout={perturbedRollout}
+            dayIdx={dayIdx}
+            rollingDays={rollingDays}
+            onChangeDay={setDayIdx}
+            scenario={scenario}
+            layerKey={layerKey}
+            selectedRegion={selectedRegion}
+            onSelectRegion={setSelectedRegion}
+            selectedCell={selectedCell}
+            onSelectCell={setSelectedCell}
+            viewport={viewport}
+            onChangeViewport={setViewport}
+            reducedMotion={settings.reducedMotion}
+            showGeoOverlay={settings.showGeoOverlay}
+            showGridLines={settings.showGridLines}
+          />
+        )}
 
-      {activeSection === 'saved' && (
-        <SavedSimulationsPage
-          dbStatus={dbStatus}
-          runs={savedRuns}
-          total={savedTotal}
-          page={savedPage}
-          pageSize={PAGE_SIZE}
-          search={savedSearch}
-          scenarioFilter={savedScenarioFilter}
-          canSaveCurrent={Boolean(normalRollout)}
-          onSearchChange={(q) => {
-            setSavedSearch(q);
-            setSavedPage(0);
-          }}
-          onScenarioFilterChange={(sc) => {
-            setSavedScenarioFilter(sc);
-            setSavedPage(0);
-          }}
-          onPageChange={setSavedPage}
-          onSaveCurrent={handleSaveCurrentExplicit}
-          onRename={handleRenameRun}
-          onDelete={handleDeleteRun}
-        />
-      )}
+        {activeSection === 'saved' && (
+          <SavedSimulationsPage
+            dbStatus={dbStatus}
+            runs={savedRuns}
+            total={savedTotal}
+            page={savedPage}
+            pageSize={PAGE_SIZE}
+            search={savedSearch}
+            scenarioFilter={savedScenarioFilter}
+            canSaveCurrent={Boolean(normalRollout)}
+            onSearchChange={(q) => {
+              setSavedSearch(q);
+              setSavedPage(0);
+            }}
+            onScenarioFilterChange={(sc) => {
+              setSavedScenarioFilter(sc);
+              setSavedPage(0);
+            }}
+            onPageChange={setSavedPage}
+            onSaveCurrent={handleSaveCurrentExplicit}
+            onRename={handleRenameRun}
+            onDelete={handleDeleteRun}
+          />
+        )}
 
-      {activeSection === 'performance' && (
-        <ModelPerformancePage evaluation={evaluation} loading={evalLoading} />
-      )}
+        {activeSection === 'performance' && (
+          <ModelPerformancePage evaluation={evaluation} loading={evalLoading} />
+        )}
 
-      {activeSection === 'methodology' && (
-        <DataMethodologyPage evaluation={evaluation} modelName={modelName} />
-      )}
+        {activeSection === 'methodology' && (
+          <DataMethodologyPage evaluation={evaluation} modelName={modelName} />
+        )}
 
-      {activeSection === 'status' && (
-        <SystemStatusPage
-          systemStatus={systemStatus}
-          lastInferenceMs={inferenceMs}
-          lastSimAt={lastSimAt}
-          onRefreshStatus={(st) => {
-            setSystemStatus(st);
-            setModelName(st.model_name);
-            setDbStatus(st.neon);
-            setBackendHealthy(st.fastapi === 'operational' && st.model_loaded);
-          }}
-        />
-      )}
+        {activeSection === 'status' && (
+          <SystemStatusPage
+            systemStatus={systemStatus}
+            lastInferenceMs={inferenceMs}
+            lastSimAt={lastSimAt}
+            onRefreshStatus={(st) => {
+              setSystemStatus(st);
+              setModelName(st.model_name);
+              setDbStatus(st.neon);
+              setBackendHealthy(st.fastapi === 'operational' && st.model_loaded);
+            }}
+          />
+        )}
 
-      {activeSection === 'settings' && (
-        <SettingsPage settings={settings} onChangeSettings={handleUpdateSettings} />
-      )}
+        {activeSection === 'settings' && (
+          <SettingsPage settings={settings} onChangeSettings={handleUpdateSettings} />
+        )}
+
+        {activeSection === 'weather' && (
+          <OperationalWeatherPage
+            selectedLocationKey={weatherLocationKey}
+            onChangeLocationKey={setWeatherLocationKey}
+            onNavigate={setActiveSection}
+          />
+        )}
+
+        {activeSection === 'trust' && (
+          <ForecastTrustCenterPage
+            selectedLocationKey={weatherLocationKey}
+            onChangeLocationKey={setWeatherLocationKey}
+          />
+        )}
+
+        {activeSection === 'monsoon' && (
+          <MonsoonIntelligencePage
+            selectedLocationKey={weatherLocationKey}
+            onChangeLocationKey={setWeatherLocationKey}
+          />
+        )}
+
+        {activeSection === 'hazards' && <ExtremeEventsPage />}
+
+        {activeSection === 'hydrology' && <HydrologyPage />}
+
+        {activeSection === 'soil' && <SoilMoisturePage selectedLocationKey={weatherLocationKey} />}
+
+        {activeSection === 'agriculture' && <AgriculturePage selectedLocationKey={weatherLocationKey} />}
+
+        {activeSection === 'earth-twin' && <EarthTwinPage />}
+
+        {activeSection === 'ocean' && <OceanPage />}
+
+        {activeSection === 'air-quality' && <AirQualityPage />}
+
+        {activeSection === 'nowcast' && <NowcastPage />}
+
+        {activeSection === 'exposure' && <ExposurePage />}
+
+        {activeSection === 'historical' && <HistoricalDataPage />}
+      </Suspense>
 
       {/* Save Modal */}
       {saveModalOpen && (
@@ -634,11 +886,11 @@ export function App() {
             if (e.key === 'Escape') setSaveModalOpen(false);
           }}
         >
-          <div className="w-full max-w-sm rounded-xl border border-slate-800 bg-[#0b1426] p-5 shadow-2xl">
-            <h3 id="save-dialog-title" className="text-sm font-semibold text-white">
+          <div className="mv-panel w-full max-w-sm rounded-xl p-5 shadow-2xl">
+            <h3 id="save-dialog-title" className="font-display text-sm font-semibold text-[#DCE4DF]">
               Save Simulation to Neon
             </h3>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-[#AAB6AF]">
               Give this run a name so you can inspect or compare it later.
             </p>
             <label htmlFor="save-run-name-input" className="sr-only">
@@ -650,13 +902,13 @@ export function App() {
               value={saveModalName}
               onChange={(e) => setSaveModalName(e.target.value)}
               placeholder={`${windows[windowIdx]?.label ?? 'Window'} (${scenario})`}
-              className="mt-3 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              className="mt-3 w-full rounded-lg border border-[rgba(220,228,223,0.16)] bg-[#080B0A] px-3 py-2 text-xs text-[#DCE4DF]"
             />
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setSaveModalOpen(false)}
-                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                className="rounded-lg border border-[rgba(220,228,223,0.16)] px-3 py-1.5 text-xs text-[#AAB6AF] hover:bg-[rgba(220,228,223,0.08)]"
               >
                 Cancel
               </button>
@@ -667,7 +919,7 @@ export function App() {
                   setSaveModalName('');
                   setSaveModalOpen(false);
                 }}
-                className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                className="rounded-lg bg-[#C7F36B] px-3 py-1.5 text-xs font-semibold text-[#080B0A] hover:bg-[#D9FF89]"
               >
                 Save Run
               </button>
@@ -676,21 +928,28 @@ export function App() {
         </div>
       )}
 
-      {/* Export Dialog */}
-      <ExportDialog
-        open={exportOpen}
-        onClose={() => setExportOpen(false)}
-        normalRollout={normalRollout}
-        perturbedRollout={perturbedRollout}
-        dayIdx={dayIdx}
-        windowLabel={windows[windowIdx]?.label ?? 'Sample Window'}
-        scenario={activeScenario}
-        layer={activeLayer}
-        modelName={modelName}
-        inferenceMs={inferenceMs}
-        indicators={currentIndicators}
-        chartContainerRef={studioChartRef}
-      />
+      {/* Export Dialog (lazy loaded only when opened) */}
+      {exportOpen && (
+        <Suspense fallback={null}>
+          <ExportDialog
+            open={exportOpen}
+            onClose={() => setExportOpen(false)}
+            normalRollout={normalRollout}
+            perturbedRollout={perturbedRollout}
+            dayIdx={dayIdx}
+            rollingDays={rollingDays}
+            windowLabel={windows[windowIdx]?.label ?? 'Sample Window'}
+            scenario={activeScenario}
+            layer={activeLayer}
+            modelName={modelName}
+            inferenceMs={inferenceMs}
+            indicators={currentIndicators}
+            queriedLocations={queriedLocationExports}
+            locationModeLabel={locationModeLabel}
+            chartContainerRef={studioChartRef}
+          />
+        </Suspense>
+      )}
 
       {/* Accessible Simulation Success / Failure Notification Toast */}
       <NotificationToast
