@@ -410,3 +410,161 @@ def get_forecast_archive_overview() -> dict[str, Any]:
         except Exception:
             pass
     return {"runs": runs, "jobs": jobs, "coverage": coverage}
+
+
+def match_24h_precipitation_records(
+    forecast_rows: list[dict[str, Any]],
+    observation_rows: list[dict[str, Any]],
+    *,
+    model_id: str,
+    max_distance_km: float = 35.0,
+) -> dict[str, Any]:
+    """Match 24h forecast precipitation strictly against [D-1 03:00Z, D 03:00Z] SYNOPTIC_24H_PERIOD_VERIFIED obs.
+
+    Reconstructs exact 03:00Z->03:00Z 24h accumulations from 00z runs:
+    - ecmwf-ifs-0p25 (cumulative from 00z): tp(f027) - tp(f003)
+    - noaa-gfs-0p25 (mixed 3h/6h buckets): (tp(f006) - tp(f003)) + tp(f012) + tp(f018) + tp(f024) + tp(f027)
+    Rejects 00z->00z windows without f003/f027 as TEMPORAL_MISMATCH.
+    """
+    import math as _math
+    from datetime import timedelta
+
+    rejected: dict[str, int] = {}
+
+    def _rej(reason: str) -> None:
+        rejected[reason] = rejected.get(reason, 0) + 1
+
+    obs_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    for ob in observation_rows:
+        if ob.get("variable") != "tp":
+            continue
+        rep_int = ob.get("reporting_interval") or ObservationReportingInterval.UNKNOWN_REPORTING_INTERVAL.value
+        if rep_int != ObservationReportingInterval.SYNOPTIC_24H_PERIOD_VERIFIED.value:
+            _rej("SOURCE_INTERVAL_UNVERIFIED")
+            continue
+        if str(ob.get("quality_flag", "")).lower() != "valid" or ob.get("value") is None:
+            _rej("QUALITY_REJECTED")
+            continue
+        if str(ob.get("unit") or "").lower() != "mm":
+            _rej("UNIT_MISMATCH")
+            continue
+        obs_end = _normalize_utc_hour(ob.get("observed_at_utc"))
+        if not obs_end or not obs_end.endswith("T03:00:00+00:00"):
+            _rej("TEMPORAL_MISMATCH")
+            continue
+        loc = str(ob.get("location_key") or ob.get("station_id") or "")
+        if loc:
+            obs_by_key[(loc, obs_end)] = ob
+
+    # Group forecast rows by (init_time_utc, location_key) -> {lead_hours: row}
+    fc_groups: dict[tuple[str, str], dict[int, dict[str, Any]]] = {}
+    for fc in forecast_rows:
+        if fc.get("model_id") != model_id or fc.get("variable") != "tp":
+            continue
+        init_iso = _normalize_utc_hour(fc.get("init_time_utc"))
+        loc = str(fc.get("location_key") or fc.get("station_id") or "")
+        if not init_iso or not loc:
+            _rej("TEMPORAL_MISMATCH")
+            continue
+        lh = int(fc.get("lead_hours", -1))
+        fc_groups.setdefault((init_iso, loc), {})[lh] = fc
+
+    matched_pairs: list[dict[str, Any]] = []
+    now_utc = datetime.now(timezone.utc)
+
+    for (init_iso, loc), lead_map in sorted(fc_groups.items()):
+        init_dt = datetime.fromisoformat(init_iso)
+        if init_dt.hour != 0:
+            _rej("NON_00Z_CYCLE_EXCLUDED")
+            continue
+
+        obs_end_dt = init_dt + timedelta(hours=27)
+        obs_end_iso = obs_end_dt.strftime("%Y-%m-%dT%H:00:00+00:00")
+
+        if model_id == "ecmwf-ifs-0p25":
+            req_leads = (3, 27)
+        elif model_id == "noaa-gfs-0p25":
+            req_leads = (3, 6, 12, 18, 24, 27)
+        else:
+            _rej("UNSUPPORTED_MODEL_FOR_24H_TP")
+            continue
+
+        if not all(l in lead_map and lead_map[l].get("value") is not None for l in req_leads):
+            _rej("TEMPORAL_MISMATCH")
+            continue
+
+        sample_row = lead_map[27]
+        if float(sample_row.get("grid_distance_km", 0.0)) > max_distance_km:
+            _rej("SPATIAL_MISMATCH")
+            continue
+        if any(str(lead_map[l].get("unit") or "").lower() != "mm" for l in req_leads):
+            _rej("UNIT_MISMATCH")
+            continue
+
+        if model_id == "ecmwf-ifs-0p25":
+            fc_val = float(lead_map[27]["value"]) - float(lead_map[3]["value"])
+        else:
+            fc_val = (
+                (float(lead_map[6]["value"]) - float(lead_map[3]["value"]))
+                + float(lead_map[12]["value"])
+                + float(lead_map[18]["value"])
+                + float(lead_map[24]["value"])
+                + float(lead_map[27]["value"])
+            )
+
+        if -1e-4 <= fc_val < 0.0:
+            fc_val = 0.0
+        elif fc_val < -1e-4:
+            _rej("QUALITY_REJECTED")
+            continue
+
+        ob = obs_by_key.get((loc, obs_end_iso))
+        if not ob:
+            _rej("AWAITING_VALID_TIME" if obs_end_dt > now_utc else "AWAITING_OBSERVATION")
+            continue
+
+        matched_pairs.append(
+            {
+                "model_id": model_id,
+                "location_key": loc,
+                "station_id": ob["station_id"],
+                "init_time_utc": init_iso,
+                "interval_start_utc": (init_dt + timedelta(hours=3)).strftime("%Y-%m-%dT%H:00:00+00:00"),
+                "interval_end_utc": obs_end_iso,
+                "forecast_value": round(fc_val, 3),
+                "observed_value": round(float(ob["value"]), 3),
+                "unit": "mm",
+                "reporting_interval": ObservationReportingInterval.SYNOPTIC_24H_PERIOD_VERIFIED.value,
+                "distance_km": float(sample_row.get("grid_distance_km", 0.0)),
+            }
+        )
+
+    n = len(matched_pairs)
+    init_cycles = len({p["init_time_utc"] for p in matched_pairs})
+    stations = len({p["location_key"] for p in matched_pairs})
+    if n < 20:
+        status = "INSUFFICIENT_SAMPLES"
+    elif n < 120 or init_cycles < 30:
+        status = "EXPLORATORY"
+    else:
+        status = "VERIFIED"
+
+    mae = round(sum(abs(p["forecast_value"] - p["observed_value"]) for p in matched_pairs) / n, 3) if n > 0 else None
+    rmse = round(_math.sqrt(sum((p["forecast_value"] - p["observed_value"]) ** 2 for p in matched_pairs) / n), 3) if n > 0 else None
+    bias = round(sum(p["forecast_value"] - p["observed_value"] for p in matched_pairs) / n, 3) if n > 0 else None
+
+    return {
+        "model_id": model_id,
+        "variable": "tp",
+        "interval_semantics": "24h_0300UTC_to_0300UTC",
+        "observation_provider": "wmo-synop-ogimet",
+        "status": status,
+        "matched_samples": n,
+        "init_cycles": init_cycles,
+        "stations": stations,
+        "mae": mae,
+        "rmse": rmse,
+        "mean_bias": bias,
+        "rejected_breakdown": rejected,
+        "matched_pairs": matched_pairs,
+    }

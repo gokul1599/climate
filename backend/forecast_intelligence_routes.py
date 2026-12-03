@@ -18,6 +18,7 @@ from backend.forecast_intelligence import (
     compute_extended_verification_summary,
     get_research_readiness_metadata,
 )
+from backend.worker_scheduler import get_six_population_verification_readiness
 
 router = APIRouter(tags=["Stage 2.1 Forecast Intelligence"])
 
@@ -100,6 +101,11 @@ def forecast_intelligence_ensemble_verification(
 @router.get("/api/forecast-intelligence/research-readiness")
 def forecast_intelligence_research_readiness() -> dict[str, Any]:
     return get_research_readiness_metadata()
+
+
+@router.get("/api/forecast-intelligence/verification-readiness")
+def forecast_intelligence_verification_readiness() -> dict[str, Any]:
+    return get_six_population_verification_readiness()
 
 
 def register_forecast_intelligence_routes(app: FastAPI) -> None:

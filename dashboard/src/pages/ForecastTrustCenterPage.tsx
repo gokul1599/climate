@@ -114,6 +114,7 @@ export const ForecastTrustCenterPage: React.FC<ForecastTrustCenterPageProps> = (
   const [s21Research, setS21Research] = useState<Record<string, unknown> | null>(null);
   const [s21dSummaries, setS21dSummaries] = useState<Record<string, unknown> | null>(null);
   const [s21dProbVerif, setS21dProbVerif] = useState<Record<string, unknown> | null>(null);
+  const [sixPopReadiness, setSixPopReadiness] = useState<Record<string, unknown>[] | null>(null);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -134,7 +135,7 @@ export const ForecastTrustCenterPage: React.FC<ForecastTrustCenterPageProps> = (
     setLoading(true);
     setError(null);
     try {
-      const [cmpRes, verRes, provRes, runsRes, sumRes, btRes, archRes, mcmpRes, opsRes, s21Cmp, s21Ver, s21Res, s21dSum, s21dVer] =
+      const [cmpRes, verRes, provRes, runsRes, sumRes, btRes, archRes, mcmpRes, opsRes, s21Cmp, s21Ver, s21Res, s21dSum, s21dVer, sixPop] =
         await Promise.all([
         fetchTrustComparison({ locationKey: locKey, variable: varKey }),
         fetchVerificationReport({ locationKey: locKey, variable: varKey }),
@@ -184,6 +185,11 @@ export const ForecastTrustCenterPage: React.FC<ForecastTrustCenterPageProps> = (
               .then((r) => (r.ok ? r.json() : null))
               .catch(() => null)
           : Promise.resolve(null),
+        typeof fetch === 'function'
+          ? fetch('/api/forecast-intelligence/verification-readiness')
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null)
+          : Promise.resolve(null),
       ]);
       setComparison(cmpRes);
       setVerification(verRes);
@@ -199,6 +205,7 @@ export const ForecastTrustCenterPage: React.FC<ForecastTrustCenterPageProps> = (
       if (s21Res) setS21Research(s21Res);
       if (s21dSum) setS21dSummaries(s21dSum);
       if (s21dVer) setS21dProbVerif(s21dVer);
+      if (sixPop && Array.isArray(sixPop.populations)) setSixPopReadiness(sixPop.populations as Record<string, unknown>[]);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load Forecast Trust Center data');
     } finally {
@@ -922,6 +929,33 @@ export const ForecastTrustCenterPage: React.FC<ForecastTrustCenterPageProps> = (
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {sixPopReadiness && sixPopReadiness.length > 0 && (
+            <div className="overflow-x-auto rounded-lg border border-white/10">
+              <table className="w-full text-left text-xs text-[#DCE4DF]" aria-label="Stage 2.1E Six-Population Verification Readiness">
+                <thead className="bg-[#080B0A] text-[10px] uppercase tracking-wider text-[#8BA89B]">
+                  <tr>
+                    <th className="px-3 py-2">Population</th>
+                    <th className="px-3 py-2">Observation Source</th>
+                    <th className="px-3 py-2 text-right">Init Cycles</th>
+                    <th className="px-3 py-2 text-right">Matched Pairs</th>
+                    <th className="px-3 py-2">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5 font-mono text-[11px]">
+                  {sixPopReadiness.map((pop) => (
+                    <tr key={String(pop.population)}>
+                      <td className="px-3 py-2">{String(pop.population)}</td>
+                      <td className="px-3 py-2 text-[#8BA89B]">{String(pop.observation_source)}</td>
+                      <td className="px-3 py-2 text-right">{String(pop.init_cycles)} / {String(pop.min_cycles_required)}</td>
+                      <td className="px-3 py-2 text-right">{String(pop.matched_pairs)} / {String(pop.min_pairs_required)}</td>
+                      <td className="px-3 py-2 text-amber-300">{String(pop.status)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </section>

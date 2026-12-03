@@ -17,6 +17,7 @@ from backend.providers.ghcn_observation_adapter import (
     INDIA_GHCN_STATIONS,
     ingest_ghcn_station_observations,
 )
+from backend.providers.wmo_synop_precip_adapter import ingest_wmo_synop_24h_precip
 from backend.weather_store import get_runtime_object_store
 
 
@@ -130,13 +131,13 @@ def run_scheduled_cycle_tick(
     try:
         record_worker_heartbeat(worker_id=worker_id, status="RUNNING", current_job="noaa-gfs-archive")
         try:
-            summary["noaa_gfs"] = archive_noaa_gfs_cycle(lead_hours=[0, 6, 12, 24])
+            summary["noaa_gfs"] = archive_noaa_gfs_cycle(lead_hours=[0, 3, 6, 12, 18, 24, 27])
         except Exception as exc:
             summary["noaa_gfs"] = {"status": "FAILED", "error": str(exc)}
 
         record_worker_heartbeat(worker_id=worker_id, status="RUNNING", current_job="ecmwf-ifs-archive")
         try:
-            summary["ecmwf_ifs"] = archive_ecmwf_ifs_cycle(step_hours_list=[0, 6, 12, 24])
+            summary["ecmwf_ifs"] = archive_ecmwf_ifs_cycle(step_hours_list=[0, 3, 6, 12, 18, 24, 27])
         except Exception as exc:
             summary["ecmwf_ifs"] = {"status": "FAILED", "error": str(exc)}
 
@@ -161,6 +162,12 @@ def run_scheduled_cycle_tick(
             summary["awc_metar"] = ingest_awc_metar_india(hours=48)
         except Exception as exc:
             summary["awc_metar"] = {"status": "FAILED", "error": str(exc)}
+
+        record_worker_heartbeat(worker_id=worker_id, status="RUNNING", current_job="wmo-synop-24h-precip")
+        try:
+            summary["wmo_synop_24h_precip"] = ingest_wmo_synop_24h_precip(days_back=7)
+        except Exception as exc:
+            summary["wmo_synop_24h_precip"] = {"status": "FAILED", "error": str(exc)}
 
         record_worker_heartbeat(worker_id=worker_id, status="RUNNING", current_job="observation-revisions")
         summary["observation_revisions"] = reconcile_observation_revisions()
@@ -452,4 +459,132 @@ def get_operational_health() -> dict[str, Any]:
         "storage_integrity": storage_int,
         "eccodes_host": ecc_info,
         "capability_matrix": capability_matrix,
+    }
+
+
+def get_six_population_verification_readiness() -> dict[str, Any]:
+    """Compute Stage 2.1E independent verification readiness across all 6 model/variable populations."""
+    from backend.ensemble_engine import get_probabilistic_verification_report
+    from backend.forecast_intelligence import compute_extended_verification_summary
+    from backend.forecast_matcher import match_24h_precipitation_records
+
+    det_t2m = compute_extended_verification_summary(location_key="all", variable="t2m")
+    gfs_t2m = next((m for m in det_t2m["models"] if m["model_id"] == "noaa-gfs-0p25"), {})
+    ifs_t2m = next((m for m in det_t2m["models"] if m["model_id"] == "ecmwf-ifs-0p25"), {})
+    ens_t2m = get_probabilistic_verification_report(model_id="ecmwf-ifs-ens-0p25", variable="t2m")
+    ens_tp = get_probabilistic_verification_report(model_id="ecmwf-ifs-ens-0p25", variable="tp")
+
+    fc_tp_rows: list[dict[str, Any]] = []
+    ob_tp_rows: list[dict[str, Any]] = []
+    if db.is_db_configured():
+        try:
+            with db._acquire_connection(apply_rls=False) as conn:
+                fc_tp_rows = conn.fetch_all(
+                    """
+                    SELECT model_id, init_time_utc::text AS init_time_utc, lead_hours,
+                           valid_time_utc::text AS valid_time_utc, location_key, station_id,
+                           grid_distance_km, variable, value, unit
+                    FROM forecast_point_series
+                    WHERE variable = 'tp'
+                    ORDER BY init_time_utc DESC, lead_hours ASC
+                    LIMIT 4000
+                    """
+                )
+                ob_tp_rows = conn.fetch_all(
+                    """
+                    SELECT provider_id, station_id, location_key,
+                           observed_at_utc::text AS observed_at_utc,
+                           variable, value, unit, quality_flag, reporting_interval
+                    FROM weather_observations
+                    WHERE variable = 'tp'
+                    ORDER BY observed_at_utc DESC
+                    LIMIT 2000
+                    """
+                )
+        except Exception:
+            pass
+
+    gfs_tp = match_24h_precipitation_records(fc_tp_rows, ob_tp_rows, model_id="noaa-gfs-0p25")
+    ifs_tp = match_24h_precipitation_records(fc_tp_rows, ob_tp_rows, model_id="ecmwf-ifs-0p25")
+
+    populations = [
+        {
+            "population": "GFS temperature",
+            "model_id": "noaa-gfs-0p25",
+            "variable": "t2m",
+            "observation_source": "noaa-awc-metar (UTC_INSTANT_SYNOP)",
+            "init_cycles": int(gfs_t2m.get("init_cycles") or 0),
+            "matched_pairs": int(gfs_t2m.get("matched_samples") or 0),
+            "min_cycles_required": 30,
+            "min_pairs_required": 120,
+            "status": gfs_t2m.get("status") or "INSUFFICIENT_SAMPLES",
+            "calibration_status": "DEFERRED",
+        },
+        {
+            "population": "ECMWF IFS temperature",
+            "model_id": "ecmwf-ifs-0p25",
+            "variable": "t2m",
+            "observation_source": "noaa-awc-metar (UTC_INSTANT_SYNOP)",
+            "init_cycles": int(ifs_t2m.get("init_cycles") or 0),
+            "matched_pairs": int(ifs_t2m.get("matched_samples") or 0),
+            "min_cycles_required": 30,
+            "min_pairs_required": 120,
+            "status": ifs_t2m.get("status") or "INSUFFICIENT_SAMPLES",
+            "calibration_status": "DEFERRED",
+        },
+        {
+            "population": "ECMWF ENS temperature",
+            "model_id": "ecmwf-ifs-ens-0p25",
+            "variable": "t2m",
+            "observation_source": "noaa-awc-metar (UTC_INSTANT_SYNOP)",
+            "init_cycles": int(ens_t2m.get("unique_init_cycles") or 0),
+            "matched_pairs": int(ens_t2m.get("verified_pairs") or 0),
+            "min_cycles_required": 30,
+            "min_pairs_required": 120,
+            "status": ens_t2m.get("sufficiency_state") or "INSUFFICIENT_SAMPLES",
+            "calibration_status": ens_t2m.get("calibration_status") or "DEFERRED",
+        },
+        {
+            "population": "GFS precipitation",
+            "model_id": "noaa-gfs-0p25",
+            "variable": "tp",
+            "observation_source": "wmo-synop-ogimet (SYNOPTIC_24H_PERIOD_VERIFIED 03Z-03Z)",
+            "init_cycles": int(gfs_tp.get("init_cycles") or 0),
+            "matched_pairs": int(gfs_tp.get("matched_samples") or 0),
+            "min_cycles_required": 30,
+            "min_pairs_required": 120,
+            "status": gfs_tp.get("status") or "INSUFFICIENT_SAMPLES",
+            "rejected_breakdown": gfs_tp.get("rejected_breakdown", {}),
+            "calibration_status": "DEFERRED",
+        },
+        {
+            "population": "ECMWF IFS precipitation",
+            "model_id": "ecmwf-ifs-0p25",
+            "variable": "tp",
+            "observation_source": "wmo-synop-ogimet (SYNOPTIC_24H_PERIOD_VERIFIED 03Z-03Z)",
+            "init_cycles": int(ifs_tp.get("init_cycles") or 0),
+            "matched_pairs": int(ifs_tp.get("matched_samples") or 0),
+            "min_cycles_required": 30,
+            "min_pairs_required": 120,
+            "status": ifs_tp.get("status") or "INSUFFICIENT_SAMPLES",
+            "rejected_breakdown": ifs_tp.get("rejected_breakdown", {}),
+            "calibration_status": "DEFERRED",
+        },
+        {
+            "population": "ECMWF ENS precipitation",
+            "model_id": "ecmwf-ifs-ens-0p25",
+            "variable": "tp",
+            "observation_source": "wmo-synop-ogimet (SYNOPTIC_24H_PERIOD_VERIFIED 03Z-03Z)",
+            "init_cycles": int(ens_tp.get("unique_init_cycles") or 0),
+            "matched_pairs": int(ens_tp.get("verified_pairs") or 0),
+            "min_cycles_required": 30,
+            "min_pairs_required": 120,
+            "status": ens_tp.get("sufficiency_state") or "INSUFFICIENT_SAMPLES",
+            "calibration_status": ens_tp.get("calibration_status") or "DEFERRED",
+        },
+    ]
+    return {
+        "populations": populations,
+        "gfs_tp_detail": {k: v for k, v in gfs_tp.items() if k != "matched_pairs"},
+        "ifs_tp_detail": {k: v for k, v in ifs_tp.items() if k != "matched_pairs"},
     }
