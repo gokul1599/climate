@@ -1,0 +1,16 @@
+# STAGE 2.1N — RLS SECURITY CLASSIFICATION MATRIX
+
+**Neon Inspection**: `53` public tables, `5` active RLS policies across `2` tables (`simulation_runs`, `farmer_farm_profiles`), `monsoonverse_app` (`rolsuper=False, rolbypassrls=False`, `DELETE/INSERT/SELECT/UPDATE` grants on `53/53` tables).
+
+---
+
+## 1. Classification Matrix (All `53` Public Tables)
+
+| Category | Tables (`53` Total) | RLS Required? | Live RLS State | Security Assessment |
+| :--- | :--- | :---: | :--- | :--- |
+| **Private / User-Owned Saved Data** (`1`) | `simulation_runs` | **Yes** | `rls=True, forced=True` (`4` policies: `SELECT/INSERT/UPDATE/DELETE` checking `app.rls_bypass='on'`, `visibility='public'`, or `owner_id = app.current_user_id`) | **PASS** — Enforced & tested (`test_phase1_1_closure.py`). Backend sets `app.current_user_id` from verified JWT/session. |
+| **Farmer / Tenant-Owned Data** (`1`) | `farmer_farm_profiles` | **Yes** | `rls=True, forced=False` (`1` policy `farmer_profiles_owner_isolation`: `owner_user_id = current_setting('app.current_user_id', true)`) | **PASS WITH NOTE** — `monsoonverse_app` is non-owner so `rls=True` applies; recommend `FORCE ROW LEVEL SECURITY` and `NULLIF(..., '')` guard in a future hardening pass. |
+| **Authentication / Audit Logs** (`1`) | `auth_audit_logs` | Recommended (Append-only) | `rls=False`; `monsoonverse_app` has `DELETE,INSERT,SELECT,UPDATE` in Neon (vs `002` granting `INSERT,SELECT` only) | **SECURITY FINDING (Low/Medium)** — `002` intended append-only `INSERT,SELECT` for `auth_audit_logs`, but live Neon has `DELETE,UPDATE` granted too. Recommend revoking `UPDATE,DELETE` on `auth_audit_logs` from `monsoonverse_app` post-merge. |
+| **Public / Reference & Provider Registries** (`7`) | `provider_registry`, `weather_locations`, `climate_provider_registry`, `observation_dataset_catalogue`, `map_layer_registry`, `ocean_product_metadata`, `exposure_dataset_registry` | No | `rls=False` | **PASS** — Public reference metadata. |
+| **System / Worker Operational Metadata** (`7`) | `provider_health_log`, `historical_ingestion_jobs`, `forecast_ingestion_jobs`, `worker_locks`, `worker_heartbeats`, `historical_chunk_manifest`, `observation_revisions` | No | `rls=False` | **PASS** — Internal worker/ingestion state. |
+| **Shared Scientific, Hazard & Climatology Data** (`36`) | `forecast_runs`, `forecast_points`, `forecast_point_series`, `weather_observations`, `weather_warnings`, `verification_runs`, `monsoon_bulletins`, `rainfall_climatology`, `rainfall_aggregates`, `atmospheric_indicators`, `hazard_events`, `hazard_event_history`, `cyclone_tracks`, `monsoon_ai_evidence_packages`, `hydro_stations`, `hydro_observations`, `hydro_reservoirs`, `hydro_reservoir_observations`, `soil_moisture_samples`, `agromet_advisories`, `marine_warning_records`, `air_quality_stations`, `air_quality_measurements`, `lightning_events`, `fire_detection_events`, `exposure_intersection_results`, `historical_climate_series`, `verification_pair_audit`, `observation_gridded_artifacts`, `verification_experiments`, `ensemble_member_forecasts`, `ensemble_forecast_summaries`, `ensemble_threshold_probabilities`, `ensemble_verification_records`, `historical_monthly_aggregates`, `historical_climatology_normals` | No | `rls=False` | **PASS** — Shared scientific/climatology datasets without per-user PII. |

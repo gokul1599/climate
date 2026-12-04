@@ -10,9 +10,11 @@ import csv
 import hashlib
 import io
 import json
-import urllib.request
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
+
+import requests
 
 from backend import db
 from backend.contracts import QualityFlag, TemporalClass
@@ -251,16 +253,56 @@ def ingest_ghcn_station_observations(
     location_key: str,
     start_date: date,
     end_date: date,
+    connect_timeout_s: float = 8.0,
+    read_timeout_s: float = 15.0,
+    max_attempts: int = 2,
+    deadline_s: float = 30.0,
 ) -> dict[str, Any]:
-    """Fetch live NOAA GHCN-Daily station CSV and persist valid observations to Neon."""
+    """Fetch live NOAA GHCN-Daily station CSV with bounded timeouts/retries and persist to Neon."""
     if location_key not in INDIA_GHCN_STATIONS:
         raise ValueError(f"No GHCN-Daily WMO station mapped for location_key={location_key}")
     meta = INDIA_GHCN_STATIONS[location_key]
     sid = meta["station_id"]
     url = f"https://www.ncei.noaa.gov/data/global-historical-climatology-network-daily/access/{sid}.csv"
-    req = urllib.request.Request(url, headers={"User-Agent": "MonsoonVerse-Obs/1.0"})
-    with urllib.request.urlopen(req, timeout=25) as resp:
-        raw_bytes = resp.read()
+    t_start = time.monotonic()
+    last_exc: Exception | None = None
+    raw_bytes: bytes | None = None
+
+    for attempt in range(1, max(1, max_attempts) + 1):
+        elapsed = time.monotonic() - t_start
+        if elapsed >= deadline_s:
+            raise TimeoutError(f"GHCN deadline ({deadline_s}s) exceeded for {sid}")
+        try:
+            with requests.get(
+                url,
+                headers={"User-Agent": "MonsoonVerse-Obs/1.0"},
+                timeout=(connect_timeout_s, read_timeout_s),
+                stream=True,
+            ) as resp:
+                resp.raise_for_status()
+                chunks: list[bytes] = []
+                for chunk in resp.iter_content(chunk_size=65536):
+                    if time.monotonic() - t_start >= deadline_s:
+                        raise TimeoutError(f"GHCN stream deadline ({deadline_s}s) exceeded for {sid}")
+                    if chunk:
+                        chunks.append(chunk)
+                raw_bytes = b"".join(chunks)
+                break
+        except (requests.Timeout, TimeoutError) as exc:
+            last_exc = exc
+            if attempt < max_attempts:
+                time.sleep(min(2.0, 0.75 * (2 ** (attempt - 1))))
+                continue
+            raise TimeoutError(f"GHCN request timed out for {sid}: {exc}") from exc
+        except requests.RequestException as exc:
+            last_exc = exc
+            if attempt < max_attempts:
+                time.sleep(min(2.0, 0.75 * (2 ** (attempt - 1))))
+                continue
+            raise RuntimeError(f"GHCN request failed for {sid}: {exc}") from exc
+
+    if raw_bytes is None:
+        raise RuntimeError(f"GHCN download failed for {sid}: {last_exc}")
 
     sha256 = hashlib.sha256(raw_bytes).hexdigest()
     store = get_runtime_object_store()

@@ -115,6 +115,7 @@ export const ForecastTrustCenterPage: React.FC<ForecastTrustCenterPageProps> = (
   const [s21dSummaries, setS21dSummaries] = useState<Record<string, unknown> | null>(null);
   const [s21dProbVerif, setS21dProbVerif] = useState<Record<string, unknown> | null>(null);
   const [sixPopReadiness, setSixPopReadiness] = useState<Record<string, unknown>[] | null>(null);
+  const [sixPopMeta, setSixPopMeta] = useState<Record<string, unknown> | null>(null);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -205,7 +206,10 @@ export const ForecastTrustCenterPage: React.FC<ForecastTrustCenterPageProps> = (
       if (s21Res) setS21Research(s21Res);
       if (s21dSum) setS21dSummaries(s21dSum);
       if (s21dVer) setS21dProbVerif(s21dVer);
-      if (sixPop && Array.isArray(sixPop.populations)) setSixPopReadiness(sixPop.populations as Record<string, unknown>[]);
+      if (sixPop && Array.isArray(sixPop.populations)) {
+        setSixPopReadiness(sixPop.populations as Record<string, unknown>[]);
+        setSixPopMeta(sixPop as Record<string, unknown>);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load Forecast Trust Center data');
     } finally {
@@ -777,11 +781,36 @@ export const ForecastTrustCenterPage: React.FC<ForecastTrustCenterPageProps> = (
           </div>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3 text-xs">
             <div className="rounded-lg border border-white/10 bg-[#080B0A]/65 p-3">
-              <div className="text-[#8BA89B]">Worker Heartbeat</div>
+              <div className="text-[#8BA89B]">Worker Heartbeat &amp; Execution</div>
               {p9Ops.workers.length > 0 ? (
-                <div className="mt-1 font-mono text-[11px] text-[#DCE4DF]">
-                  {String(p9Ops.workers[0].worker_id)} ({String(p9Ops.workers[0].status)}) • ecCodes:{' '}
-                  {p9Ops.workers[0].eccodes_available ? 'YES' : 'NO'}
+                <div className="mt-1 font-mono text-[11px] text-[#DCE4DF] space-y-0.5">
+                  <div>
+                    {String(p9Ops.workers[0].worker_id)} ({String(p9Ops.workers[0].status)}) • ecCodes:{' '}
+                    {p9Ops.workers[0].eccodes_available ? 'YES' : 'NO'}
+                  </div>
+                  {Boolean((p9Ops as unknown as { latest_execution?: Record<string, unknown> }).latest_execution) && (() => {
+                    const le = (p9Ops as unknown as { latest_execution: Record<string, unknown> }).latest_execution;
+                    const failed = Array.isArray(le.failed_providers) ? le.failed_providers : [];
+                    return (
+                      <div className="text-[10px] text-[#8BA89B]">
+                        Exec: {String(le.execution_id ?? '—')} · Status: {String(le.execution_status ?? '—')} · Timeouts:{' '}
+                        {String(le.timeout_count ?? 0)} · Locks: {String(le.active_lock_count ?? 0)}
+                        {failed.length > 0 ? ` · Failed: ${failed.join(', ')}` : ''}
+                      </div>
+                    );
+                  })()}
+                  {Boolean((p9Ops as unknown as { scheduled_execution?: Record<string, unknown> }).scheduled_execution) && (() => {
+                    const se = (p9Ops as unknown as { scheduled_execution: Record<string, unknown> }).scheduled_execution;
+                    const disc = (se.missed_cycle_discovery ?? {}) as Record<string, unknown>;
+                    const missGfs = Array.isArray(disc.missing_gfs_00z) ? disc.missing_gfs_00z.length : 0;
+                    const missIfs = Array.isArray(disc.missing_ecmwf_ifs_00z) ? disc.missing_ecmwf_ifs_00z.length : 0;
+                    const missEns = Array.isArray(disc.missing_ecmwf_ens_00z_tp) ? disc.missing_ecmwf_ens_00z_tp.length : 0;
+                    return (
+                      <div className="text-[10px] text-[#C7F36B]">
+                        Runner: {String(se.execution_classification ?? 'LOCAL_DEVELOPMENT')} ({se.scheduler_active ? 'ACTIVE' : 'PENDING_MAIN_MERGE'}) · Missing 00z: GFS {missGfs} / IFS {missIfs} / ENS {missEns}
+                      </div>
+                    );
+                  })()}
                   <div className="text-[#8BA89B]">{String(p9Ops.workers[0].host_os)}</div>
                 </div>
               ) : (
@@ -933,7 +962,47 @@ export const ForecastTrustCenterPage: React.FC<ForecastTrustCenterPageProps> = (
           )}
 
           {sixPopReadiness && sixPopReadiness.length > 0 && (
-            <div className="overflow-x-auto rounded-lg border border-white/10">
+            <div className="space-y-2">
+              {sixPopMeta && (
+                <div className="rounded-lg border border-white/10 bg-[#080B0A]/65 px-3 py-2 text-[11px] font-mono text-[#DCE4DF] flex flex-wrap gap-x-4 gap-y-1">
+                  <span>
+                    24h Precip Status:{' '}
+                    <strong className="text-[#C7F36B]">
+                      {String(sixPopMeta.first_24h_precipitation_match_status ?? 'UNKNOWN')}
+                    </strong>
+                  </span>
+                  {Boolean(sixPopMeta.wmo_synop_freshness) && (() => {
+                    const sf = sixPopMeta.wmo_synop_freshness as Record<string, unknown>;
+                    return (
+                      <span className="text-[#8BA89B]">
+                        WMO SYNOP (03Z): {String(sf.total_reports ?? sf.valid_24h_rows ?? 0)} total ·{' '}
+                        {String(sf.valid_india_03z_reports ?? sf.valid_24h_rows ?? 0)} India 03Z ·{' '}
+                        {String(sf.standard_7r24_reports ?? 0)} 7R24 · {String(sf.trace_rows ?? 0)} trace ·{' '}
+                        {String(sf.missing_or_invalid_reports ?? 0)} missing · {String(sf.station_coverage ?? 0)} stns · latest{' '}
+                        {String(sf.latest_obs_date_utc ?? '—')}
+                      </span>
+                    );
+                  })()}
+                  {Boolean(sixPopMeta.gfs_tp_detail || sixPopMeta.ifs_tp_detail || sixPopMeta.ens_tp_detail) && (() => {
+                    const g = (sixPopMeta.gfs_tp_detail ?? {}) as Record<string, unknown>;
+                    const i = (sixPopMeta.ifs_tp_detail ?? {}) as Record<string, unknown>;
+                    const e = (sixPopMeta.ens_tp_detail ?? {}) as Record<string, unknown>;
+                    return (
+                      <span className="text-[#8BA89B]">
+                        24h TP Skill (Exploratory): GFS MAE {String(g.mae ?? '—')}/RMSE {String(g.rmse ?? '—')}/Bias {String(g.mean_bias ?? '—')} mm · IFS MAE {String(i.mae ?? '—')}/RMSE {String(i.rmse ?? '—')}/Bias {String(i.mean_bias ?? '—')} mm · ENS Mean MAE {String(e.ensemble_mean_mae ?? '—')} mm
+                      </span>
+                    );
+                  })()}
+                  {Boolean(sixPopMeta.accumulation_integrity) && (
+                    <span className="text-[#8BA89B]">
+                      Interval Reconstruction: metadata-driven (GFS:{' '}
+                      {JSON.stringify((sixPopMeta.accumulation_integrity as Record<string, unknown>).gfs_methods ?? {})}, IFS:{' '}
+                      {JSON.stringify((sixPopMeta.accumulation_integrity as Record<string, unknown>).ifs_methods ?? {})})
+                    </span>
+                  )}
+                </div>
+              )}
+              <div className="overflow-x-auto rounded-lg border border-white/10">
               <table className="w-full text-left text-xs text-[#DCE4DF]" aria-label="Stage 2.1E Six-Population Verification Readiness">
                 <thead className="bg-[#080B0A] text-[10px] uppercase tracking-wider text-[#8BA89B]">
                   <tr>
@@ -941,6 +1010,7 @@ export const ForecastTrustCenterPage: React.FC<ForecastTrustCenterPageProps> = (
                     <th className="px-3 py-2">Observation Source</th>
                     <th className="px-3 py-2 text-right">Init Cycles</th>
                     <th className="px-3 py-2 text-right">Matched Pairs</th>
+                    <th className="px-3 py-2 text-right">Deficit</th>
                     <th className="px-3 py-2">Status</th>
                   </tr>
                 </thead>
@@ -951,11 +1021,13 @@ export const ForecastTrustCenterPage: React.FC<ForecastTrustCenterPageProps> = (
                       <td className="px-3 py-2 text-[#8BA89B]">{String(pop.observation_source)}</td>
                       <td className="px-3 py-2 text-right">{String(pop.init_cycles)} / {String(pop.min_cycles_required)}</td>
                       <td className="px-3 py-2 text-right">{String(pop.matched_pairs)} / {String(pop.min_pairs_required)}</td>
+                      <td className="px-3 py-2 text-right text-[#8BA89B]">-{String(pop.deficit_cycles ?? Math.max(0, 30 - Number(pop.init_cycles ?? 0)))}c / -{String(pop.deficit_pairs ?? Math.max(0, 120 - Number(pop.matched_pairs ?? 0)))}p</td>
                       <td className="px-3 py-2 text-amber-300">{String(pop.status)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </section>

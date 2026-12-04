@@ -412,6 +412,121 @@ def get_forecast_archive_overview() -> dict[str, Any]:
     return {"runs": runs, "jobs": jobs, "coverage": coverage}
 
 
+def _parse_utc_dt(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if isinstance(value, str):
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
+def reconstruct_24h_tp_interval(
+    rows: list[dict[str, Any]],
+    init_dt: datetime,
+    target_start_dt: datetime,
+    target_end_dt: datetime,
+) -> dict[str, Any]:
+    """Reconstruct exact [target_start_dt, target_end_dt] accumulation using GRIB2 interval metadata.
+
+    Rejects missing interval metadata, overlaps, gaps, and negative derived precipitation.
+    """
+    valid_segments: list[tuple[datetime, datetime, float, int]] = []
+    for r in rows:
+        if r.get("value") is None:
+            continue
+        if str(r.get("unit") or "").lower() != "mm":
+            return {"ok": False, "reason": "UNIT_MISMATCH"}
+        agg = str(r.get("temporal_aggregation") or "").lower()
+        if agg and agg != "accumulation":
+            return {"ok": False, "reason": "ACCUMULATION_METADATA_MISSING"}
+        iv_s = _parse_utc_dt(r.get("valid_interval_start_utc"))
+        iv_e = _parse_utc_dt(r.get("valid_interval_end_utc"))
+        if iv_s is None or iv_e is None or iv_e <= iv_s:
+            continue
+        valid_segments.append((iv_s, iv_e, float(r["value"]), int(r.get("lead_hours", -1))))
+
+    if not valid_segments:
+        return {"ok": False, "reason": "ACCUMULATION_METADATA_MISSING"}
+
+    # Deduplicate by (iv_s, iv_e), keeping latest lead/entry
+    seg_map: dict[tuple[datetime, datetime], tuple[float, int]] = {}
+    for iv_s, iv_e, val, lh in valid_segments:
+        seg_map[(iv_s, iv_e)] = (val, lh)
+
+    def _finalize(raw_val: float, method: str, used: list[str]) -> dict[str, Any]:
+        if -1e-4 <= raw_val < 0.0:
+            raw_val = 0.0
+        elif raw_val < -1e-4:
+            return {"ok": False, "reason": "NEGATIVE_DERIVED_PRECIPITATION"}
+        return {
+            "ok": True,
+            "status": "EXACT_24H_WINDOW_RECONSTRUCTED",
+            "value_mm": round(raw_val, 3),
+            "method": method,
+            "segments_used": used,
+        }
+
+    # 1. Direct exact 24h interval [target_start_dt, target_end_dt]
+    if (target_start_dt, target_end_dt) in seg_map:
+        val, lh = seg_map[(target_start_dt, target_end_dt)]
+        return _finalize(val, "direct_24h_interval", [f"f{lh:03d}[{target_start_dt.strftime('%HZ')}->{target_end_dt.strftime('%HZ')}]"])
+
+    # 2. Cumulative subtraction [init_dt, target_end_dt] - [init_dt, target_start_dt]
+    if (init_dt, target_end_dt) in seg_map and (init_dt, target_start_dt) in seg_map:
+        end_val, end_lh = seg_map[(init_dt, target_end_dt)]
+        start_val, start_lh = seg_map[(init_dt, target_start_dt)]
+        return _finalize(
+            end_val - start_val,
+            "cumulative_difference",
+            [f"f{end_lh:03d}[0-{end_lh}h]", f"-f{start_lh:03d}[0-{start_lh}h]"],
+        )
+
+    # 3. Contiguous non-overlapping stitching from target_start_dt to target_end_dt
+    # Also allow an initial partial cumulative difference [init_dt, mid] - [init_dt, target_start_dt]
+    # followed by contiguous non-overlapping buckets [mid, ...] -> target_end_dt.
+    def _stitch_from(cur: datetime, acc: float, used: list[str], method: str) -> dict[str, Any] | None:
+        if cur == target_end_dt:
+            return _finalize(acc, method, used)
+        candidates = sorted(
+            [(iv_e, val, lh) for (iv_s, iv_e), (val, lh) in seg_map.items() if iv_s == cur and iv_e <= target_end_dt],
+            key=lambda x: x[0],
+            reverse=True,
+        )
+        for iv_e, val, lh in candidates:
+            res = _stitch_from(iv_e, acc + val, used + [f"f{lh:03d}[{cur.strftime('%HZ')}->{iv_e.strftime('%HZ')}]"], method)
+            if res is not None:
+                return res
+        return None
+
+    direct_stitch = _stitch_from(target_start_dt, 0.0, [], "contiguous_segment_stitch")
+    if direct_stitch is not None:
+        return direct_stitch
+
+    if (init_dt, target_start_dt) in seg_map:
+        start_val, start_lh = seg_map[(init_dt, target_start_dt)]
+        for (iv_s, iv_e), (mid_val, mid_lh) in sorted(seg_map.items(), key=lambda x: x[0][1]):
+            if iv_s == init_dt and target_start_dt < iv_e <= target_end_dt:
+                diff = mid_val - start_val
+                if diff < -1e-4:
+                    return {"ok": False, "reason": "NEGATIVE_DERIVED_PRECIPITATION"}
+                res = _stitch_from(
+                    iv_e,
+                    max(0.0, diff),
+                    [f"(f{mid_lh:03d}-f{start_lh:03d})[{target_start_dt.strftime('%HZ')}->{iv_e.strftime('%HZ')}]"],
+                    "hybrid_cumulative_plus_contiguous_stitch",
+                )
+                if res is not None:
+                    return res
+
+    return {"ok": False, "reason": "ACCUMULATION_WINDOW_INCOMPLETE"}
+
+
 def match_24h_precipitation_records(
     forecast_rows: list[dict[str, Any]],
     observation_rows: list[dict[str, Any]],
@@ -421,10 +536,8 @@ def match_24h_precipitation_records(
 ) -> dict[str, Any]:
     """Match 24h forecast precipitation strictly against [D-1 03:00Z, D 03:00Z] SYNOPTIC_24H_PERIOD_VERIFIED obs.
 
-    Reconstructs exact 03:00Z->03:00Z 24h accumulations from 00z runs:
-    - ecmwf-ifs-0p25 (cumulative from 00z): tp(f027) - tp(f003)
-    - noaa-gfs-0p25 (mixed 3h/6h buckets): (tp(f006) - tp(f003)) + tp(f012) + tp(f018) + tp(f024) + tp(f027)
-    Rejects 00z->00z windows without f003/f027 as TEMPORAL_MISMATCH.
+    Uses GRIB2 interval metadata (`valid_interval_start_utc`, `valid_interval_end_utc`) via
+    `reconstruct_24h_tp_interval` rather than hardcoded lead-hour arithmetic.
     """
     import math as _math
     from datetime import timedelta
@@ -437,6 +550,10 @@ def match_24h_precipitation_records(
     obs_by_key: dict[tuple[str, str], dict[str, Any]] = {}
     for ob in observation_rows:
         if ob.get("variable") != "tp":
+            continue
+        prov = ob.get("provenance") if isinstance(ob.get("provenance"), dict) else {}
+        if prov.get("precip_classification") == "TRACE_PRECIPITATION":
+            _rej("TRACE_PRECIPITATION_EXCLUDED")
             continue
         rep_int = ob.get("reporting_interval") or ObservationReportingInterval.UNKNOWN_REPORTING_INTERVAL.value
         if rep_int != ObservationReportingInterval.SYNOPTIC_24H_PERIOD_VERIFIED.value:
@@ -456,8 +573,8 @@ def match_24h_precipitation_records(
         if loc:
             obs_by_key[(loc, obs_end)] = ob
 
-    # Group forecast rows by (init_time_utc, location_key) -> {lead_hours: row}
-    fc_groups: dict[tuple[str, str], dict[int, dict[str, Any]]] = {}
+    # Group forecast rows by (init_time_utc, location_key) -> list[row]
+    fc_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for fc in forecast_rows:
         if fc.get("model_id") != model_id or fc.get("variable") != "tp":
             continue
@@ -466,57 +583,35 @@ def match_24h_precipitation_records(
         if not init_iso or not loc:
             _rej("TEMPORAL_MISMATCH")
             continue
-        lh = int(fc.get("lead_hours", -1))
-        fc_groups.setdefault((init_iso, loc), {})[lh] = fc
+        fc_groups.setdefault((init_iso, loc), []).append(fc)
 
     matched_pairs: list[dict[str, Any]] = []
+    reconstruction_methods: dict[str, int] = {}
     now_utc = datetime.now(timezone.utc)
 
-    for (init_iso, loc), lead_map in sorted(fc_groups.items()):
+    for (init_iso, loc), group_rows in sorted(fc_groups.items()):
         init_dt = datetime.fromisoformat(init_iso)
         if init_dt.hour != 0:
             _rej("NON_00Z_CYCLE_EXCLUDED")
             continue
 
+        target_start_dt = init_dt + timedelta(hours=3)
         obs_end_dt = init_dt + timedelta(hours=27)
         obs_end_iso = obs_end_dt.strftime("%Y-%m-%dT%H:00:00+00:00")
 
-        if model_id == "ecmwf-ifs-0p25":
-            req_leads = (3, 27)
-        elif model_id == "noaa-gfs-0p25":
-            req_leads = (3, 6, 12, 18, 24, 27)
-        else:
-            _rej("UNSUPPORTED_MODEL_FOR_24H_TP")
-            continue
-
-        if not all(l in lead_map and lead_map[l].get("value") is not None for l in req_leads):
-            _rej("TEMPORAL_MISMATCH")
-            continue
-
-        sample_row = lead_map[27]
+        sample_row = max(group_rows, key=lambda r: int(r.get("lead_hours", -1)))
         if float(sample_row.get("grid_distance_km", 0.0)) > max_distance_km:
             _rej("SPATIAL_MISMATCH")
             continue
-        if any(str(lead_map[l].get("unit") or "").lower() != "mm" for l in req_leads):
-            _rej("UNIT_MISMATCH")
+
+        recon = reconstruct_24h_tp_interval(group_rows, init_dt, target_start_dt, obs_end_dt)
+        if not recon.get("ok"):
+            _rej(str(recon.get("reason") or "ACCUMULATION_WINDOW_INCOMPLETE"))
             continue
 
-        if model_id == "ecmwf-ifs-0p25":
-            fc_val = float(lead_map[27]["value"]) - float(lead_map[3]["value"])
-        else:
-            fc_val = (
-                (float(lead_map[6]["value"]) - float(lead_map[3]["value"]))
-                + float(lead_map[12]["value"])
-                + float(lead_map[18]["value"])
-                + float(lead_map[24]["value"])
-                + float(lead_map[27]["value"])
-            )
-
-        if -1e-4 <= fc_val < 0.0:
-            fc_val = 0.0
-        elif fc_val < -1e-4:
-            _rej("QUALITY_REJECTED")
-            continue
+        fc_val = float(recon["value_mm"])
+        method = str(recon["method"])
+        reconstruction_methods[method] = reconstruction_methods.get(method, 0) + 1
 
         ob = obs_by_key.get((loc, obs_end_iso))
         if not ob:
@@ -529,12 +624,14 @@ def match_24h_precipitation_records(
                 "location_key": loc,
                 "station_id": ob["station_id"],
                 "init_time_utc": init_iso,
-                "interval_start_utc": (init_dt + timedelta(hours=3)).strftime("%Y-%m-%dT%H:00:00+00:00"),
+                "interval_start_utc": target_start_dt.strftime("%Y-%m-%dT%H:00:00+00:00"),
                 "interval_end_utc": obs_end_iso,
                 "forecast_value": round(fc_val, 3),
                 "observed_value": round(float(ob["value"]), 3),
                 "unit": "mm",
                 "reporting_interval": ObservationReportingInterval.SYNOPTIC_24H_PERIOD_VERIFIED.value,
+                "reconstruction_method": method,
+                "segments_used": recon["segments_used"],
                 "distance_km": float(sample_row.get("grid_distance_km", 0.0)),
             }
         )
@@ -565,6 +662,7 @@ def match_24h_precipitation_records(
         "mae": mae,
         "rmse": rmse,
         "mean_bias": bias,
+        "reconstruction_methods": reconstruction_methods,
         "rejected_breakdown": rejected,
         "matched_pairs": matched_pairs,
     }

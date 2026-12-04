@@ -7,11 +7,11 @@ from backend.worker_scheduler import get_six_population_verification_readiness
 
 
 def test_wmo_synop_code_table_3590_and_03z_parsing() -> None:
-    assert decode_wmo_rrr_mm("000") == 0.0
-    assert decode_wmo_rrr_mm("990") == 0.0  # trace
-    assert decode_wmo_rrr_mm("991") == 0.1
-    assert decode_wmo_rrr_mm("999") == 0.9
-    assert decode_wmo_rrr_mm("025") == 25.0
+    assert decode_wmo_rrr_mm("000") == (0.0, "VALID_ZERO_PRECIPITATION")
+    assert decode_wmo_rrr_mm("990") == (0.0, "TRACE_PRECIPITATION")
+    assert decode_wmo_rrr_mm("991") == (0.1, "SYNOPTIC_24H_PERIOD_VERIFIED")
+    assert decode_wmo_rrr_mm("999") == (0.9, "SYNOPTIC_24H_PERIOD_VERIFIED")
+    assert decode_wmo_rrr_mm("025") == (25.0, "SYNOPTIC_24H_PERIOD_VERIFIED")
 
     sample_raw = "\n".join([
         # 03:00 UTC i_R=2 Section 3 6991/ -> 0.1 mm, 24h interval
@@ -38,19 +38,28 @@ def test_24h_precipitation_matching_exact_03z_window_and_rejections() -> None:
         {
             "model_id": "ecmwf-ifs-0p25", "init_time_utc": "2026-12-01T00:00:00+00:00",
             "lead_hours": 3, "valid_time_utc": "2026-12-01T03:00:00+00:00",
+            "valid_interval_start_utc": "2026-12-01T00:00:00+00:00",
+            "valid_interval_end_utc": "2026-12-01T03:00:00+00:00",
+            "temporal_aggregation": "accumulation",
             "location_key": "chennai", "station_id": "IN020040900", "grid_distance_km": 12.0,
             "variable": "tp", "value": 2.4, "unit": "mm",
         },
         {
             "model_id": "ecmwf-ifs-0p25", "init_time_utc": "2026-12-01T00:00:00+00:00",
             "lead_hours": 27, "valid_time_utc": "2026-12-02T03:00:00+00:00",
+            "valid_interval_start_utc": "2026-12-01T00:00:00+00:00",
+            "valid_interval_end_utc": "2026-12-02T03:00:00+00:00",
+            "temporal_aggregation": "accumulation",
             "location_key": "chennai", "station_id": "IN020040900", "grid_distance_km": 12.0,
             "variable": "tp", "value": 12.4, "unit": "mm",
         },
-        # Missing f003/f027 (only f024) -> must be rejected as TEMPORAL_MISMATCH
+        # Missing f003/f027 (only f024) -> must be rejected as ACCUMULATION_WINDOW_INCOMPLETE
         {
             "model_id": "ecmwf-ifs-0p25", "init_time_utc": "2026-11-30T00:00:00+00:00",
             "lead_hours": 24, "valid_time_utc": "2026-12-01T00:00:00+00:00",
+            "valid_interval_start_utc": "2026-11-30T00:00:00+00:00",
+            "valid_interval_end_utc": "2026-12-01T00:00:00+00:00",
+            "temporal_aggregation": "accumulation",
             "location_key": "chennai", "station_id": "IN020040900", "grid_distance_km": 12.0,
             "variable": "tp", "value": 5.0, "unit": "mm",
         },
@@ -75,7 +84,7 @@ def test_24h_precipitation_matching_exact_03z_window_and_rejections() -> None:
     assert res["matched_pairs"][0]["forecast_value"] == 10.0
     assert res["matched_pairs"][0]["observed_value"] == 8.0
     assert res["mae"] == 2.0
-    assert res["rejected_breakdown"]["TEMPORAL_MISMATCH"] == 1
+    assert res["rejected_breakdown"]["ACCUMULATION_WINDOW_INCOMPLETE"] == 1
     assert res["rejected_breakdown"]["SOURCE_INTERVAL_UNVERIFIED"] == 1
     assert res["status"] == "INSUFFICIENT_SAMPLES"
 

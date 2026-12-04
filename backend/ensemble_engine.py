@@ -1149,3 +1149,191 @@ def get_probabilistic_verification_report(
         "crps_method": "standard_empirical_finite_ensemble",
         "records": rows[:50],
     }
+
+
+def reconstruct_ens_24h_tp_members(
+    member_rows: list[dict[str, Any]],
+    observation_rows: list[dict[str, Any]],
+    *,
+    expected_members: int = ECMWF_IFS_ENS_EXPECTED_MEMBERS,
+) -> dict[str, Any]:
+    """Reconstruct exact [init+3h, init+27h] (03Z->03Z) 24h precipitation per perturbed ENS member.
+
+    Strictly separates perturbed ('pf') from control ('cf'), never counts members as independent
+    cycles, rejects duplicate/incomplete member pairs or negative derived accumulation, and matches
+    only against SYNOPTIC_24H_PERIOD_VERIFIED 03:00 UTC observations (excluding TRACE).
+    """
+    rejected: dict[str, int] = {}
+
+    def _rej(reason: str) -> None:
+        rejected[reason] = rejected.get(reason, 0) + 1
+
+    obs_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    for ob in observation_rows:
+        if ob.get("variable") != "tp":
+            continue
+        prov = ob.get("provenance") if isinstance(ob.get("provenance"), dict) else {}
+        if prov.get("precip_classification") == "TRACE_PRECIPITATION":
+            _rej("TRACE_PRECIPITATION_EXCLUDED")
+            continue
+        if str(ob.get("reporting_interval") or "") != "SYNOPTIC_24H_PERIOD_VERIFIED":
+            _rej("SOURCE_INTERVAL_UNVERIFIED")
+            continue
+        if str(ob.get("quality_flag") or "").lower() != "valid" or ob.get("value") is None:
+            _rej("QUALITY_REJECTED")
+            continue
+        obs_end = str(ob.get("observed_at_utc") or "").replace(" ", "T")
+        if not obs_end.endswith("03:00:00+00:00") and not obs_end.endswith("03:00:00+00"):
+            _rej("TEMPORAL_MISMATCH")
+            continue
+        loc = str(ob.get("location_key") or "")
+        if loc:
+            obs_by_key[(loc, obs_end[:19])] = ob
+
+    # Group by (init_dt, location_key) -> member_number -> {end_step: row}
+    grouped: dict[tuple[datetime, str], dict[int, dict[int, dict[str, Any]]]] = defaultdict(lambda: defaultdict(dict))
+    for r in member_rows:
+        if r.get("variable") != "tp":
+            continue
+        if str(r.get("forecast_type") or "") != "pf" or str(r.get("member_type") or "") != "perturbed":
+            _rej("NON_PERTURBED_EXCLUDED")
+            continue
+        m_num = int(r.get("member_number") or 0)
+        if m_num <= 0:
+            _rej("NON_PERTURBED_EXCLUDED")
+            continue
+        init_raw = r.get("init_time_utc")
+        if isinstance(init_raw, datetime):
+            init_dt = init_raw.astimezone(timezone.utc) if init_raw.tzinfo else init_raw.replace(tzinfo=timezone.utc)
+        else:
+            init_dt = datetime.fromisoformat(str(init_raw).replace("Z", "+00:00").replace(" ", "T"))
+            if init_dt.tzinfo is None:
+                init_dt = init_dt.replace(tzinfo=timezone.utc)
+        if init_dt.hour != 0:
+            _rej("NON_00Z_CYCLE_EXCLUDED")
+            continue
+        loc = str(r.get("location_key") or "")
+        if not loc:
+            continue
+        s_step = int(r.get("accumulation_start_step") if r.get("accumulation_start_step") is not None else -1)
+        e_step = int(r.get("accumulation_end_step") if r.get("accumulation_end_step") is not None else -1)
+        if s_step != 0 or e_step not in (3, 27):
+            continue
+        if e_step in grouped[(init_dt, loc)][m_num]:
+            _rej("DUPLICATE_MEMBER_STEP")
+            continue
+        grouped[(init_dt, loc)][m_num][e_step] = r
+
+    matched_pairs: list[dict[str, Any]] = []
+    now_utc = datetime.now(timezone.utc)
+
+    for (init_dt, loc), mem_steps in sorted(grouped.items()):
+        reconstructed_members: dict[int, float] = {}
+        for m_num, steps in mem_steps.items():
+            if 3 not in steps or 27 not in steps:
+                _rej("MISSING_MEMBER_STEP")
+                continue
+            v3 = steps[3].get("value")
+            v27 = steps[27].get("value")
+            if v3 is None or v27 is None:
+                _rej("MISSING_MEMBER_VALUE")
+                continue
+            diff = float(v27) - float(v3)
+            if -1e-4 <= diff < 0.0:
+                diff = 0.0
+            elif diff < -1e-4:
+                _rej("NEGATIVE_DERIVED_PRECIPITATION")
+                continue
+            reconstructed_members[m_num] = round(diff, 4)
+
+        if not reconstructed_members:
+            _rej("ACCUMULATION_WINDOW_INCOMPLETE")
+            continue
+
+        obs_end_dt = init_dt + timedelta(hours=27)
+        obs_end_prefix = obs_end_dt.strftime("%Y-%m-%dT%H:%M:%S")
+        ob = obs_by_key.get((loc, obs_end_prefix))
+        if not ob:
+            _rej("AWAITING_VALID_TIME" if obs_end_dt > now_utc else "AWAITING_OBSERVATION")
+            continue
+
+        stats = compute_ensemble_statistics(
+            reconstructed_members,
+            expected_members=expected_members,
+            variable="tp",
+            unit="mm",
+        )
+        fc_mean = float(stats["mean"])
+        obs_val = float(ob["value"])
+        matched_pairs.append(
+            {
+                "model_id": "ecmwf-ifs-ens-0p25",
+                "location_key": loc,
+                "station_id": ob["station_id"],
+                "init_time_utc": init_dt.isoformat(),
+                "interval_start_utc": (init_dt + timedelta(hours=3)).isoformat(),
+                "interval_end_utc": obs_end_dt.isoformat(),
+                "ensemble_mean_mm": round(fc_mean, 3),
+                "ensemble_spread_mm": stats["spread"],
+                "member_count_valid": stats["member_count_valid"],
+                "member_count_expected": expected_members,
+                "observed_value_mm": round(obs_val, 3),
+                "error_mm": round(fc_mean - obs_val, 3),
+            }
+        )
+
+    n = len(matched_pairs)
+    unique_cycles = len({p["init_time_utc"] for p in matched_pairs})
+    sufficient = n >= 120 and unique_cycles >= 30
+    errs = [p["error_mm"] for p in matched_pairs]
+    mae = round(sum(abs(e) for e in errs) / n, 3) if n > 0 else None
+    rmse = round(math.sqrt(sum(e * e for e in errs) / n), 3) if n > 0 else None
+    bias = round(sum(errs) / n, 3) if n > 0 else None
+
+    return {
+        "model_id": "ecmwf-ifs-ens-0p25",
+        "variable": "tp",
+        "interval_semantics": "24h_0300UTC_to_0300UTC",
+        "verified_pairs": n,
+        "unique_init_cycles": unique_cycles,
+        "sufficiency_state": "VERIFIED" if sufficient else "INSUFFICIENT_SAMPLES",
+        "calibration_status": "ELIGIBLE" if sufficient else "DEFERRED",
+        "ensemble_mean_mae": mae,
+        "ensemble_mean_rmse": rmse,
+        "ensemble_mean_bias": bias,
+        "rejected_breakdown": rejected,
+        "matched_pairs": matched_pairs,
+    }
+
+
+def verify_ens_24h_precipitation_cycles() -> dict[str, Any]:
+    """Query persisted ECMWF IFS ENS f003/f027 tp members and WMO SYNOP 03Z observations."""
+    if not db.is_db_configured():
+        return reconstruct_ens_24h_tp_members([], [])
+    try:
+        with db._acquire_connection(apply_rls=False) as conn:
+            mem_rows = conn.fetch_all(
+                """
+                SELECT model_id, forecast_type, member_type, member_number,
+                       init_time_utc::text AS init_time_utc, lead_hours,
+                       location_key, station_id, variable, value, unit,
+                       accumulation_start_step, accumulation_end_step
+                FROM ensemble_member_forecasts
+                WHERE model_id = 'ecmwf-ifs-ens-0p25' AND variable = 'tp'
+                  AND lead_hours IN (3, 27)
+                ORDER BY init_time_utc DESC, member_number ASC
+                """
+            )
+            obs_rows = conn.fetch_all(
+                """
+                SELECT provider_id, station_id, location_key,
+                       observed_at_utc::text AS observed_at_utc,
+                       variable, value, unit, quality_flag, reporting_interval, provenance
+                FROM weather_observations
+                WHERE variable = 'tp' AND provider_id = 'wmo-synop-ogimet'
+                ORDER BY observed_at_utc DESC
+                """
+            )
+        return reconstruct_ens_24h_tp_members(mem_rows, obs_rows)
+    except Exception:
+        return reconstruct_ens_24h_tp_members([], [])

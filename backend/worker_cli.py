@@ -10,7 +10,7 @@ import time
 from dotenv import load_dotenv
 
 from backend.providers.ecmwf_grib_decoder import inspect_eccodes_runtime
-from backend.worker_scheduler import record_worker_heartbeat, run_scheduled_cycle_tick
+from backend.worker_scheduler import record_worker_heartbeat, run_scheduled_cycle_tick, run_single_provider_step
 
 _RUNNING = True
 
@@ -30,6 +30,10 @@ def main() -> int:
     parser.add_argument("--interval-seconds", type=int, default=3600)
     parser.add_argument("--lock-ttl-seconds", type=int, default=600)
     parser.add_argument("--worker-id", type=str, default="linux-worker-1")
+    parser.add_argument("--provider", type=str, default=None, help="Run a single provider job (subprocess isolation)")
+    parser.add_argument("--execution-id", type=str, default=None, help="Parent execution ID for traceability")
+    parser.add_argument("--isolation", type=str, choices=["subprocess", "cooperative"], default="subprocess")
+    parser.add_argument("--catchup-hours", type=int, default=48, help="Lookback hours for missed-cycle recovery (0 disables)")
     args = parser.parse_args()
 
     if args.health:
@@ -40,10 +44,22 @@ def main() -> int:
     signal.signal(signal.SIGINT, _handle_sig)
     signal.signal(signal.SIGTERM, _handle_sig)
 
-    if args.once or not args.daemon:
-        res = run_scheduled_cycle_tick(worker_id=args.worker_id, lock_ttl_seconds=args.lock_ttl_seconds)
+    if args.provider:
+        res = run_single_provider_step(args.provider)
+        if args.execution_id and isinstance(res, dict):
+            res.setdefault("parent_execution_id", args.execution_id)
         print(json.dumps(res, default=str), flush=True)
-        return 0
+        return 0 if str(res.get("status", "COMPLETED")).upper() != "FAILED" else 1
+
+    if args.once or not args.daemon:
+        res = run_scheduled_cycle_tick(
+            worker_id=args.worker_id,
+            lock_ttl_seconds=args.lock_ttl_seconds,
+            isolation_mode=args.isolation,
+            catchup_hours=args.catchup_hours,
+        )
+        print(json.dumps(res, default=str), flush=True)
+        return 1 if res.get("execution_status") == "FAILED" else 0
 
     t_start = time.monotonic()
     while _RUNNING:

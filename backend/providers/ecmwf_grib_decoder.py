@@ -123,6 +123,11 @@ def fetch_and_decode_ecmwf_step(
                 try:
                     short_name = str(eccodes.codes_get(gid, "shortName"))
                     units = str(eccodes.codes_get(gid, "units"))
+                    step_type = str(eccodes.codes_get(gid, "stepType"))
+                    start_step = int(eccodes.codes_get(gid, "startStep"))
+                    end_step = int(eccodes.codes_get(gid, "endStep"))
+                    step_range = str(eccodes.codes_get(gid, "stepRange"))
+                    param_id = int(eccodes.codes_get(gid, "paramId"))
                     ni = int(eccodes.codes_get(gid, "Ni"))
                     nj = int(eccodes.codes_get(gid, "Nj"))
                     lat1 = float(eccodes.codes_get(gid, "latitudeOfFirstGridPointInDegrees"))
@@ -168,6 +173,11 @@ def fetch_and_decode_ecmwf_step(
                             norm_v = round(raw_v, 3)
 
                         dist_km = round(haversine_km(slat, slon, float(lats[i]), float(lons[j])), 2)
+                        is_accum = step_type == "accum" or var_name == "tp"
+                        iv_start = (init_dt + timedelta(hours=start_step)) if is_accum else None
+                        iv_end = (init_dt + timedelta(hours=end_step)) if is_accum else None
+                        acc_hrs = (end_step - start_step) if is_accum else None
+                        temp_agg = "accumulation" if step_type == "accum" else ("instantaneous" if step_type == "instant" else step_type)
                         station_points.append(
                             {
                                 "run_id": run_id,
@@ -175,12 +185,12 @@ def fetch_and_decode_ecmwf_step(
                                 "model_id": "ecmwf-ifs-0p25",
                                 "cycle_label": f"{cycle_hh}z",
                                 "init_time_utc": init_dt,
-                                "lead_hours": step_hours,
-                                "valid_time_utc": valid_dt,
-                                "valid_interval_start_utc": init_dt if var_name == "tp" else None,
-                                "valid_interval_end_utc": valid_dt if var_name == "tp" else None,
-                                "accumulation_hours": step_hours if var_name == "tp" else None,
-                                "temporal_aggregation": "accumulation" if var_name == "tp" else "instantaneous",
+                                "lead_hours": end_step if is_accum else step_hours,
+                                "valid_time_utc": iv_end if iv_end is not None else valid_dt,
+                                "valid_interval_start_utc": iv_start,
+                                "valid_interval_end_utc": iv_end,
+                                "accumulation_hours": acc_hrs,
+                                "temporal_aggregation": temp_agg,
                                 "station_id": st["station_id"],
                                 "location_key": loc_key,
                                 "station_lat": slat,
@@ -204,6 +214,12 @@ def fetch_and_decode_ecmwf_step(
                                     "license_id": "CC-BY-4.0",
                                     "attribution": "ECMWF Open Data (CC BY 4.0)",
                                     "decoder": "native_eccodes_linux",
+                                    "grib_param_id": param_id,
+                                    "grib_step_type": step_type,
+                                    "grib_start_step": start_step,
+                                    "grib_end_step": end_step,
+                                    "grib_step_range": step_range,
+                                    "grib_units": units,
                                 },
                             }
                         )

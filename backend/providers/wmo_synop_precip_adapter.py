@@ -10,9 +10,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import urllib.request
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
+
+import requests
 
 from backend import db
 from backend.contracts import QualityFlag, TemporalClass
@@ -30,18 +32,40 @@ WMO_ID_TO_STATION: dict[str, dict[str, Any]] = {
 }
 
 
-def decode_wmo_rrr_mm(rrr: str) -> float | None:
-    """Decode WMO Code Table 3590 RRR precipitation amount into millimetres."""
-    if not rrr or len(rrr) != 3 or not rrr.isdigit():
-        return None
+def decode_wmo_rrr_mm(rrr: str) -> tuple[float | None, str]:
+    """Decode WMO Code Table 3590 RRR precipitation amount into (mm, classification)."""
+    if not rrr or len(rrr) != 3:
+        return None, "INVALID_CODE_GROUP"
+    if rrr == "///":
+        return None, "MISSING_PRECIPITATION"
+    if not rrr.isdigit():
+        return None, "INVALID_CODE_GROUP"
     val = int(rrr)
-    if val == 0 or val == 990:
-        return 0.0
+    if val == 0:
+        return 0.0, "VALID_ZERO_PRECIPITATION"
+    if val == 990:
+        return 0.0, "TRACE_PRECIPITATION"
     if 1 <= val <= 989:
-        return float(val)
+        return float(val), "SYNOPTIC_24H_PERIOD_VERIFIED"
     if 991 <= val <= 999:
-        return round((val - 990) * 0.1, 1)
-    return None
+        return round((val - 990) * 0.1, 1), "SYNOPTIC_24H_PERIOD_VERIFIED"
+    return None, "INVALID_CODE_GROUP"
+
+
+def decode_wmo_r24_mm(r24: str) -> tuple[float | None, str]:
+    """Decode WMO FM-12 Section 3 7R24R24R24R24 (tenths of mm) into (mm, classification)."""
+    if not r24 or len(r24) != 4:
+        return None, "INVALID_CODE_GROUP"
+    if r24 == "////":
+        return None, "MISSING_PRECIPITATION"
+    if not r24.isdigit():
+        return None, "INVALID_CODE_GROUP"
+    val = int(r24)
+    if val == 0:
+        return 0.0, "VALID_ZERO_PRECIPITATION"
+    if val == 9999:
+        return 0.0, "TRACE_PRECIPITATION"
+    return round(val * 0.1, 1), "SYNOPTIC_24H_PERIOD_VERIFIED"
 
 
 def parse_wmo_synop_24h_precip(raw_text: str) -> list[dict[str, Any]]:
@@ -85,39 +109,71 @@ def parse_wmo_synop_24h_precip(raw_text: str) -> list[dict[str, Any]]:
         q_flag = QualityFlag.VALID.value
         rep_interval = ObservationReportingInterval.SYNOPTIC_24H_PERIOD_VERIFIED.value
         t_r_code: str | None = None
+        precip_class = "SYNOPTIC_24H_PERIOD_VERIFIED"
+        code_group_used: str | None = None
 
-        if i_r == "3":
+        post_station = tokens[st_idx + 2 :]
+        sec3_tokens: list[str] = []
+        if "333" in post_station:
+            sec3_idx = post_station.index("333")
+            sec3_tokens = post_station[sec3_idx + 1 :]
+            if "555" in sec3_tokens:
+                sec3_tokens = sec3_tokens[: sec3_tokens.index("555")]
+        sec1_tokens = post_station[: post_station.index("333")] if "333" in post_station else post_station
+
+        # Check WMO FM-12 Section 3 7R24R24R24R24 group first if present (explicit 24h precipitation)
+        grp7_sec3 = next((t for t in sec3_tokens if len(t) == 5 and t.startswith("7") and (t[1:].isdigit() or t[1:] == "////")), None)
+        coding_convention = "OBSERVATION_INTERVAL_UNVERIFIED"
+
+        if grp7_sec3 is not None:
+            code_group_used = grp7_sec3
+            precip_mm, precip_class = decode_wmo_r24_mm(grp7_sec3[1:5])
+            coding_convention = "STANDARD_7R24" if precip_class not in ("MISSING_PRECIPITATION", "INVALID_CODE_GROUP") else "OBSERVATION_INTERVAL_UNVERIFIED"
+            if precip_class in ("MISSING_PRECIPITATION", "INVALID_CODE_GROUP"):
+                q_flag = QualityFlag.MISSING.value
+                rep_interval = ObservationReportingInterval.SOURCE_INTERVAL_UNVERIFIED.value
+            elif precip_class == "TRACE_PRECIPITATION":
+                q_flag = QualityFlag.PRELIMINARY.value
+        elif i_r == "3":
             # WMO Code Table 1819: i_R = 3 -> precipitation omitted because no precipitation occurred (0.0 mm)
             precip_mm = 0.0
+            precip_class = "VALID_ZERO_PRECIPITATION"
+            code_group_used = f"iR={i_r}"
+            coding_convention = "INDIA_REGION_II_IR3_ZERO_0300UTC"
         elif i_r in ("1", "2"):
-            search_tokens = tokens[st_idx + 2 :]
-            if i_r == "2" and "333" in search_tokens:
-                sec3_idx = search_tokens.index("333")
-                search_tokens = search_tokens[sec3_idx + 1 :]
-                if "555" in search_tokens:
-                    search_tokens = search_tokens[: search_tokens.index("555")]
-            elif i_r == "1" and "333" in search_tokens:
-                search_tokens = search_tokens[: search_tokens.index("333")]
-
-            grp6 = next((t for t in search_tokens if len(t) == 5 and t.startswith("6") and t[1:4].isdigit()), None)
+            search_tokens = sec3_tokens if i_r == "2" else sec1_tokens
+            grp6 = next((t for t in search_tokens if len(t) == 5 and t.startswith("6")), None)
             if grp6 is None:
                 q_flag = QualityFlag.MISSING.value
                 rep_interval = ObservationReportingInterval.SOURCE_INTERVAL_UNVERIFIED.value
+                precip_class = "MISSING_PRECIPITATION"
             else:
+                code_group_used = grp6
                 t_r_code = grp6[4]
                 if t_r_code in ("4", "/"):
-                    # t_R = 4 (24h) or '/' (regional 24h at 03:00 UTC per tropical/IMD practice)
-                    precip_mm = decode_wmo_rrr_mm(grp6[1:4])
-                    if precip_mm is None:
+                    # t_R = 4 (24h) or '/' (WMO Vol II Region II India national coding: precipitation since 03:00 UTC)
+                    precip_mm, precip_class = decode_wmo_rrr_mm(grp6[1:4])
+                    if precip_class in ("MISSING_PRECIPITATION", "INVALID_CODE_GROUP"):
                         q_flag = QualityFlag.MISSING.value
+                        rep_interval = ObservationReportingInterval.SOURCE_INTERVAL_UNVERIFIED.value
+                    else:
+                        coding_convention = "STANDARD_6RRR4" if t_r_code == "4" else "INDIA_REGION_II_6RRR_SINCE_0300"
+                        if precip_class == "TRACE_PRECIPITATION":
+                            q_flag = QualityFlag.PRELIMINARY.value
                 else:
                     # e.g. t_R = 1 (6h), 2 (12h), 3 (18h) -> not a 24h accumulation
                     q_flag = QualityFlag.MISSING.value
                     rep_interval = ObservationReportingInterval.PARTIAL_DAY_ACCUMULATION.value
-        else:
-            # i_R = 4 -> not available
+                    precip_class = "UNKNOWN_OBSERVATION_INTERVAL"
+        elif i_r in ("0", "4"):
+            # i_R = 0 (Sec 1 & 3 both have 6RRRt_R, or not available) / i_R = 4 (omitted, not available)
             q_flag = QualityFlag.MISSING.value
             rep_interval = ObservationReportingInterval.SOURCE_INTERVAL_UNVERIFIED.value
+            precip_class = "MISSING_PRECIPITATION"
+        else:
+            q_flag = QualityFlag.MISSING.value
+            rep_interval = ObservationReportingInterval.SOURCE_INTERVAL_UNVERIFIED.value
+            precip_class = "INVALID_CODE_GROUP"
 
         rows.append(
             {
@@ -147,11 +203,19 @@ def parse_wmo_synop_24h_precip(raw_text: str) -> list[dict[str, Any]]:
                     "station_name": st["name"],
                     "i_r": i_r,
                     "t_r": t_r_code,
+                    "code_group_used": code_group_used,
+                    "coding_convention": coding_convention,
+                    "station_country": "IN",
+                    "yyggiw": tokens[st_idx - 1] if st_idx >= 1 else None,
+                    "precip_classification": precip_class,
+                    "trace_upper_bound_mm": 0.05 if precip_class == "TRACE_PRECIPITATION" else None,
                     "interval_start_utc": obs_start_utc.isoformat(),
                     "interval_end_utc": obs_end_utc.isoformat(),
                     "station_reporting_timezone": "IST (UTC+05:30)",
                     "raw_synop": line,
                     "license_id": "WMO-Resolution-40",
+                    "ogimet_terms_checked": True,
+                    "redistribution_policy": "WMO Resolution 40 (Essential Data); Ogimet non-commercial GTS relay",
                 },
             }
         )
@@ -175,16 +239,32 @@ def ingest_wmo_synop_24h_precip(
     all_rows: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
 
+    t_deadline = time.monotonic() + 45.0
     for wid in target_ids:
+        if time.monotonic() >= t_deadline:
+            errors.append({"wmo_id": wid, "error": "TimeoutError: WMO SYNOP provider deadline (45s) exceeded"})
+            continue
         url = f"{OGIMET_GETSYNOP_URL}?block={wid}&begin={begin_str}&end={end_str}"
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "MonsoonVerse-LinuxWorker/1.0"})
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                txt = resp.read().decode("utf-8", errors="replace")
-            all_raw.append(txt)
-            all_rows.extend(parse_wmo_synop_24h_precip(txt))
-        except Exception as exc:
-            errors.append({"wmo_id": wid, "error": f"{type(exc).__name__}: {exc}"})
+        last_exc: Exception | None = None
+        for attempt in range(1, 3):
+            try:
+                resp = requests.get(
+                    url,
+                    headers={"User-Agent": "MonsoonVerse-LinuxWorker/1.0"},
+                    timeout=(8.0, 15.0),
+                )
+                resp.raise_for_status()
+                txt = resp.text
+                all_raw.append(txt)
+                all_rows.extend(parse_wmo_synop_24h_precip(txt))
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                if attempt < 2:
+                    time.sleep(0.75)
+        if last_exc is not None:
+            errors.append({"wmo_id": wid, "error": f"{type(last_exc).__name__}: {last_exc}"})
 
     combined_bytes = "\n".join(all_raw).encode("utf-8")
     sha256 = hashlib.sha256(combined_bytes).hexdigest()
