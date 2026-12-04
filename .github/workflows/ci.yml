@@ -43,6 +43,7 @@ jobs:
 
       - name: Run pytest test suite (offline safe)
         env:
+          PYTHONPATH: "."
           MONSOONVERSE_ENV: test
           DATABASE_URL: ""
           REDIS_URL: ""
