@@ -26,12 +26,21 @@ from backend.providers.wmo_synop_precip_adapter import ingest_wmo_synop_24h_prec
 from backend.weather_store import get_runtime_object_store
 
 
+_LOCAL_MEM_LOCKS: dict[str, tuple[str, datetime]] = {}
+_LOCAL_MEM_LOCK_GUARD = threading.Lock()
+
+
 def acquire_worker_lock(lock_key: str, owner_id: str, ttl_seconds: int = 900) -> bool:
     """Acquire a DB-backed distributed lock so two workers cannot run the same job simultaneously."""
-    if not db.is_db_configured():
-        return True
     now_utc = datetime.now(timezone.utc)
     exp_utc = now_utc + timedelta(seconds=ttl_seconds)
+    if not db.is_db_configured():
+        with _LOCAL_MEM_LOCK_GUARD:
+            existing = _LOCAL_MEM_LOCKS.get(lock_key)
+            if existing is None or existing[1] < now_utc or existing[0] == owner_id:
+                _LOCAL_MEM_LOCKS[lock_key] = (owner_id, exp_utc)
+                return True
+            return False
     try:
         with db._acquire_connection(apply_rls=False) as conn:
             raw = getattr(conn, "_conn", conn)
@@ -58,6 +67,10 @@ def acquire_worker_lock(lock_key: str, owner_id: str, ttl_seconds: int = 900) ->
 
 def release_worker_lock(lock_key: str, owner_id: str) -> None:
     if not db.is_db_configured():
+        with _LOCAL_MEM_LOCK_GUARD:
+            existing = _LOCAL_MEM_LOCKS.get(lock_key)
+            if existing is not None and existing[0] == owner_id:
+                _LOCAL_MEM_LOCKS.pop(lock_key, None)
         return
     try:
         with db._acquire_connection(apply_rls=False) as conn:
@@ -75,7 +88,10 @@ def release_worker_lock(lock_key: str, owner_id: str) -> None:
 def is_lock_owned_by(lock_key: str, owner_id: str) -> bool:
     """Verify this execution still owns an unexpired lock before finalizing state."""
     if not db.is_db_configured():
-        return True
+        now_utc = datetime.now(timezone.utc)
+        with _LOCAL_MEM_LOCK_GUARD:
+            existing = _LOCAL_MEM_LOCKS.get(lock_key)
+            return existing is not None and existing[0] == owner_id and existing[1] > now_utc
     try:
         with db._acquire_connection(apply_rls=False) as conn:
             row = conn.fetch_one(
