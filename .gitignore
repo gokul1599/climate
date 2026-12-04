@@ -1,6 +1,12 @@
 .venv/
+.venv_wsl/
 .env
 .env.local
+.env*.local
+.env.neon-storage.local
+worker.env
+*.env
+!.env.example
 __pycache__/
 *.py[cod]
 *$py.class
@@ -14,3 +20,8 @@ dashboard/dist/
 .pytest_cache/
 *.log
 .DS_Store
+# Keep experiment manifests/metrics tracked, exclude intermediate experiment binaries
+artifacts/experiments/**/*.pt
+artifacts/experiments/**/*.npy
+artifacts/experiments/**/*.npz
+.neon

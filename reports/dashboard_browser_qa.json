@@ -1,0 +1,104 @@
+{
+  "executed_utc": "2026-11-27T03:30:29.301Z",
+  "url": "http://127.0.0.1:5173",
+  "checks": {
+    "overview_slogan_present": true,
+    "overview_active_model_v4": false,
+    "overview_zero_stale_climrescnn": true,
+    "overview_live_units_c_mm_ms_kgm2": false,
+    "playback_next_day_works": true,
+    "playback_d0_labeled_input": true,
+    "wind_layer_and_convention": true,
+    "cell_inspector_all_vars": true,
+    "simulation_success_toast": true,
+    "shared_prime_multiverse_scale": true,
+    "symmetric_diff_scale": true,
+    "synchronized_zoom": true,
+    "zero_shock_max_diff_zero": true
+  },
+  "axe_by_page": {
+    "Overview": {
+      "total_violations": 0,
+      "critical_or_serious": 0,
+      "violation_ids": []
+    },
+    "Forecast Studio": {
+      "total_violations": 0,
+      "critical_or_serious": 0,
+      "violation_ids": []
+    },
+    "Scenario Lab": {
+      "total_violations": 0,
+      "critical_or_serious": 0,
+      "violation_ids": []
+    },
+    "Impact Explorer": {
+      "total_violations": 0,
+      "critical_or_serious": 0,
+      "violation_ids": []
+    },
+    "Saved Simulations": {
+      "total_violations": 0,
+      "critical_or_serious": 0,
+      "violation_ids": []
+    },
+    "Model Performance": {
+      "total_violations": 0,
+      "critical_or_serious": 0,
+      "violation_ids": []
+    },
+    "Data & Methodology": {
+      "total_violations": 0,
+      "critical_or_serious": 0,
+      "violation_ids": []
+    },
+    "System Status": {
+      "total_violations": 0,
+      "critical_or_serious": 0,
+      "violation_ids": []
+    },
+    "Settings": {
+      "total_violations": 0,
+      "critical_or_serious": 0,
+      "violation_ids": []
+    }
+  },
+  "responsive_overflow": {
+    "desktop": {
+      "Overview": 0,
+      "Forecast Studio": 0,
+      "Scenario Lab": 0,
+      "Impact Explorer": 0,
+      "Saved Simulations": 0,
+      "Model Performance": 0,
+      "Data & Methodology": 0,
+      "System Status": 0,
+      "Settings": 0
+    },
+    "tablet": {
+      "Overview": 0,
+      "Forecast Studio": 0,
+      "Scenario Lab": 0,
+      "Impact Explorer": 0,
+      "Saved Simulations": 0,
+      "Model Performance": 0,
+      "Data & Methodology": 0,
+      "System Status": 0,
+      "Settings": 0
+    },
+    "mobile": {
+      "Overview": 0,
+      "Forecast Studio": 0,
+      "Scenario Lab": 0,
+      "Impact Explorer": 0,
+      "Saved Simulations": 0,
+      "Model Performance": 0,
+      "Data & Methodology": 0,
+      "System Status": 0,
+      "Settings": 0
+    }
+  },
+  "console_errors": [],
+  "page_errors": [],
+  "failed_requests": []
+}

@@ -3,50 +3,142 @@
 @tailwind utilities;
 
 :root {
-  --bg-canvas: #050a14;
-  --bg-surface: #0b1426;
-  --bg-elevated: #111d35;
-  --border-subtle: #1e293b;
+  color-scheme: dark;
+  --mv-ink: #080b0a;
+  --mv-deep-ink: #0d1210;
+  --mv-panel: #111815;
+  --mv-silverglass: #dce4df;
+  --mv-silver-mist: #aab6af;
+  --mv-muted-steel: #69766f;
+  --mv-lime: #c7f36b;
+  --mv-lime-glow: #d9ff89;
+  --mv-glass-border: rgba(220, 228, 223, 0.14);
+  --mv-glass-surface: rgba(220, 228, 223, 0.055);
 }
 
 body {
-  background-color: var(--bg-canvas);
-  color: #e2e8f0;
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--mv-ink);
+  color: var(--mv-silverglass);
+  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
-/* Visible accessible keyboard focus ring */
+.font-display {
+  font-family: "Space Grotesk", "Inter", system-ui, sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Silverglass material primitives — refined 2D scientific glass surfaces */
+.mv-glass {
+  background: var(--mv-glass-surface);
+  border: 1px solid var(--mv-glass-border);
+  box-shadow: 0 10px 28px -20px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(220, 228, 223, 0.08);
+  backdrop-filter: blur(12px);
+}
+
+.mv-glass-active {
+  background: linear-gradient(155deg, rgba(199, 243, 107, 0.075), rgba(220, 228, 223, 0.04));
+  border: 1px solid rgba(199, 243, 107, 0.4);
+  box-shadow: 0 10px 26px -18px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(217, 255, 137, 0.14);
+  backdrop-filter: blur(12px);
+}
+
+.mv-panel {
+  background-color: var(--mv-panel);
+  border: 1px solid rgba(220, 228, 223, 0.12);
+}
+
+/* Accessible Electric Lime focus ring */
 *:focus-visible {
-  outline: 2px solid #22d3ee;
+  outline: 2px solid var(--mv-lime);
   outline-offset: 2px;
 }
 
-/* Subtle dark scrollbar */
+/* Accessible visually-hidden utility (reveals skip links on focus) */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Subtle dark scrollbar matching Ink Black */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #050a14;
+  background: var(--mv-ink);
 }
 ::-webkit-scrollbar-thumb {
-  background: #1e293b;
+  background: #232d28;
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: #36453e;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+/* Motion language — compositor-only transforms, preserving full contrast (opacity: 1) */
+@keyframes mvFadeSlideIn {
+  from {
+    transform: translateY(5px);
+  }
+  to {
+    transform: translateY(0);
   }
 }
 
-.reduced-motion *, .reduced-motion *::before, .reduced-motion *::after {
-  animation-duration: 0.01ms !important;
-  transition-duration: 0.01ms !important;
+.mv-page-enter {
+  opacity: 1;
+  transform: none;
+}
+
+.mv-cell-fill {
+  transition: fill 160ms ease, fill-opacity 140ms ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.has-reduced-motion) .mv-page-enter {
+    animation: mvFadeSlideIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-safe-transform,
+  .mv-cell-fill {
+    transition: none !important;
+    transform: none !important;
+  }
+  .animate-spin {
+    animation: none !important;
+  }
+}
+
+.reduced-motion .motion-safe-transform,
+.reduced-motion .mv-page-enter,
+.reduced-motion .mv-cell-fill {
+  transition: none !important;
+  animation: none !important;
+}
+.reduced-motion .animate-spin {
+  animation: none !important;
+}
+
+/* High contrast / Forced Colors Mode support */
+@media (forced-colors: active) {
+  .mv-glass,
+  .mv-glass-active,
+  .mv-panel {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    box-shadow: none;
+  }
 }

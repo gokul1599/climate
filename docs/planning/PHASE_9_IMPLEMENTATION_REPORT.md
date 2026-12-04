@@ -1,0 +1,11 @@
+# Phase 9 — Implementation Report: Linux Forecast Worker, Continuous Data Operations & Automated Verification
+
+## Executive Summary
+Phase 9 delivers MonsoonVerse's Linux forecast-processing worker, native `ecCodes 2.45.0` GRIB2 decoding (verified in WSL2 Ubuntu Linux), DB-backed worker locks and heartbeats (`worker_locks`, `worker_heartbeats`), and the mandatory **GHCN-Daily `SFLAG='2'` (SSOD v2) & `MFLAG='H'` scientific classification correction**.
+
+## Implemented Components
+- **Migration 010 ([010_phase9_worker_operations.sql](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/db/migrations/010_phase9_worker_operations.sql)):** Added `worker_locks` and `worker_heartbeats` in Neon PostgreSQL with grants to `monsoonverse_app`.
+- **Container & Worker CLI:** [Dockerfile.worker](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/Dockerfile.worker), [docker-compose.worker.yml](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/docker-compose.worker.yml), [worker_cli.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/worker_cli.py), [worker_scheduler.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/worker_scheduler.py).
+- **Native ecCodes Decoder:** [ecmwf_grib_decoder.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/providers/ecmwf_grib_decoder.py) wired into [forecast_archival.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/forecast_archival.py).
+- **Scientific Observation Correction:** [ghcn_observation_adapter.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/providers/ghcn_observation_adapter.py) and [forecast_matcher.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/forecast_matcher.py).
+- **API & Frontend:** [phase9_routes.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/phase9_routes.py) (`GET /api/operations/health`, `POST /api/operations/worker-tick`) surfaced in [ForecastTrustCenterPage.tsx](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/dashboard/src/pages/ForecastTrustCenterPage.tsx).

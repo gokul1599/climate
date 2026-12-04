@@ -1,0 +1,4 @@
+# Phase 9 — ECMWF Decoding & Archival Report
+
+- **Implementation:** [ecmwf_grib_decoder.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/providers/ecmwf_grib_decoder.py) implements byte-range `.index` retrieval from AWS S3 `ecmwf-forecasts` (`CC-BY-4.0`) + native `ecCodes 2.45.0` decoding for `2t`, `2d`, `10u`, `10v`, `msl`, `tp`.
+- **Live Provider Status:** During Phase 9 WSL2 testing, AWS S3 `ecmwf-forecasts.s3.eu-central-1.amazonaws.com` returned `HTTP 503: Service Unavailable`, Azure `ai4edataeuwest.blob.core.windows.net` returned `HTTP 409: Public access is not permitted`, and `data.ecmwf.int` failed TLS verification (`CERTIFICATE_VERIFY_FAILED`). Consequently, `ecmwf_ifs` job `fcst-job-ecmwf-ifs-20261128-06z-9b9025` honestly recorded `FAILED` (`0` fabricated points).

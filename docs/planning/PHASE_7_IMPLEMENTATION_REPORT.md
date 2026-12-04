@@ -1,0 +1,15 @@
+# Phase 7 — Implementation Report: India Observation Intelligence, Scientific Forecast Verification & Historical Backtesting
+
+## 1. Executive Summary
+Phase 7 establishes MonsoonVerse's India-first observation intelligence, dual verification pathways (point-to-point vs grid-to-grid), frozen model backtesting safeguards, and conditional calibration gating.
+
+## 2. Implemented Components
+- **Migration 008 ([008_phase7_observation_and_verification.sql](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/db/migrations/008_phase7_observation_and_verification.sql)):** Added `observation_dataset_catalogue`, `observation_gridded_artifacts`, and `verification_experiments` in Neon PostgreSQL with grants to `monsoonverse_app`.
+- **India Observation Catalogue ([observation_catalogue.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/observation_catalogue.py)):** Audits IMD 0.25° gridded rainfall, IMD DSP station network, NOAA NCEI GHCN-Daily India (3,807 catalogued stations), and IMD 1.0° temperature extremes.
+- **Observation Adapters:**
+  - [imd_observation_adapter.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/providers/imd_observation_adapter.py): Official IMD 0.25° × 0.25° (`135 × 129`, `6.5N..38.5N`, `66.5E..100.0E`) NetCDF & Binary GRD parser, QC validator, and live TLS/portal probe (`probe_imd_netcdf_portal`).
+  - [ghcn_observation_adapter.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/providers/ghcn_observation_adapter.py): Live keyless HTTPS ingestion of Indian WMO/GSN station CSVs (`IN009010100` Bengaluru, `IN012070800` Mumbai Santacruz, `IN022021900` Delhi Safdarjung, etc.) into `weather_observations` (`TemporalClass.OBSERVATION`).
+- **Verification Pathways & Backtesting:**
+  - [verification_pathways.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/verification_pathways.py): Point-to-point station matching (`verify_point_to_point`), grid-to-grid cosine-latitude conservative remapping (`remap_imd_0p25_to_target_grid`, `verify_grid_to_grid`), rainfall event metrics (POD, FAR, CSI, Frequency Bias, ETS), and moving-block bootstrap CIs.
+  - [backtest_engine.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/backtest_engine.py): Temporal leakage check (`>= 2022-01-01`), Neon verification summary, and conditional calibration deferral gate.
+- **API & Frontend:** [phase7_routes.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/backend/phase7_routes.py) registered in [serve.py](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/serve.py), consumed by [HistoricalDataPage.tsx](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/dashboard/src/pages/HistoricalDataPage.tsx) and [ForecastTrustCenterPage.tsx](file:///c:/Users/gokul/OneDrive/Documents/projects/Yugaantar-Track2/MonsoonVerse/dashboard/src/pages/ForecastTrustCenterPage.tsx).

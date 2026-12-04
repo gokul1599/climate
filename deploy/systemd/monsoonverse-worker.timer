@@ -1,0 +1,12 @@
+[Unit]
+Description=MonsoonVerse Hourly UTC Forecast & Verification Timer
+Requires=monsoonverse-worker.service
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=30
+Persistent=true
+Unit=monsoonverse-worker.service
+
+[Install]
+WantedBy=timers.target
