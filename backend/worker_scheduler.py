@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import platform
+import random
+import re
 import signal
 import subprocess
 import sys
@@ -28,10 +31,40 @@ from backend.weather_store import get_runtime_object_store
 
 _LOCAL_MEM_LOCKS: dict[str, tuple[str, datetime]] = {}
 _LOCAL_MEM_LOCK_GUARD = threading.Lock()
+_LOGGER = logging.getLogger(__name__)
+_SECRET_URI_RE = re.compile(r"(postgres(?:ql)?://)([^@\s]+)(@)", re.IGNORECASE)
 
 
-def acquire_worker_lock(lock_key: str, owner_id: str, ttl_seconds: int = 900) -> bool:
-    """Acquire a DB-backed distributed lock so two workers cannot run the same job simultaneously."""
+def _redact_error_text(exc: Exception) -> str:
+    """Return bounded error text with any DSN credentials scrubbed."""
+    msg = _SECRET_URI_RE.sub(r"\1***\3", str(exc))
+    return msg[:240]
+
+
+def _classify_db_lock_error(exc: Exception, *, default_code: str = "LOCK_ACQUISITION_FAILED") -> tuple[str, str]:
+    """Classify DB lock exceptions without conflating DB outages with lock contention."""
+    msg = _redact_error_text(exc)
+    low = msg.lower()
+    outage_markers = (
+        "pooltimeout",
+        "couldn't get a connection",
+        "exceeded the quota",
+        "connection",
+        "timeout",
+        "timed out",
+        "unreachable",
+        "could not connect",
+        "operationalerror",
+        "too many clients",
+        "server closed",
+    )
+    if any(m in low for m in outage_markers) or type(exc).__name__ in ("PoolTimeout", "OperationalError", "TimeoutError"):
+        return "DATABASE_UNAVAILABLE", msg
+    return default_code, msg
+
+
+def acquire_worker_lock_detailed(lock_key: str, owner_id: str, ttl_seconds: int = 900) -> dict[str, Any]:
+    """Acquire a DB-backed distributed lock with explicit outage vs contention classification."""
     now_utc = datetime.now(timezone.utc)
     exp_utc = now_utc + timedelta(seconds=ttl_seconds)
     if not db.is_db_configured():
@@ -39,8 +72,13 @@ def acquire_worker_lock(lock_key: str, owner_id: str, ttl_seconds: int = 900) ->
             existing = _LOCAL_MEM_LOCKS.get(lock_key)
             if existing is None or existing[1] < now_utc or existing[0] == owner_id:
                 _LOCAL_MEM_LOCKS[lock_key] = (owner_id, exp_utc)
-                return True
-            return False
+                return {"acquired": True, "status": "LOCK_ACQUIRED", "lock_key": lock_key, "owner_id": owner_id}
+            return {
+                "acquired": False,
+                "status": "LOCK_HELD_BY_ANOTHER_WORKER",
+                "lock_key": lock_key,
+                "owner_id": owner_id,
+            }
     try:
         with db._acquire_connection(apply_rls=False) as conn:
             raw = getattr(conn, "_conn", conn)
@@ -60,47 +98,118 @@ def acquire_worker_lock(lock_key: str, owner_id: str, ttl_seconds: int = 900) ->
                 )
                 row = cur.fetchone()
             raw.commit()
-        return row is not None
-    except Exception:
-        return False
+        if row is not None:
+            return {"acquired": True, "status": "LOCK_ACQUIRED", "lock_key": lock_key, "owner_id": owner_id}
+        return {
+            "acquired": False,
+            "status": "LOCK_HELD_BY_ANOTHER_WORKER",
+            "lock_key": lock_key,
+            "owner_id": owner_id,
+        }
+    except Exception as exc:
+        code, detail = _classify_db_lock_error(exc, default_code="LOCK_ACQUISITION_FAILED")
+        _LOGGER.warning("worker_lock_acquire_failed lock_key=%s owner_id=%s status=%s err=%s", lock_key, owner_id, code, detail)
+        return {
+            "acquired": False,
+            "status": code,
+            "lock_key": lock_key,
+            "owner_id": owner_id,
+            "error": detail,
+        }
 
 
-def release_worker_lock(lock_key: str, owner_id: str) -> None:
+def acquire_worker_lock(lock_key: str, owner_id: str, ttl_seconds: int = 900) -> bool:
+    """Boolean wrapper around acquire_worker_lock_detailed for existing callers."""
+    return bool(acquire_worker_lock_detailed(lock_key, owner_id, ttl_seconds=ttl_seconds)["acquired"])
+
+
+def renew_worker_lock(lock_key: str, owner_id: str, ttl_seconds: int = 900) -> dict[str, Any]:
+    """Renew an active lock lease; surfaces DB outages and lost ownership explicitly."""
+    now_utc = datetime.now(timezone.utc)
+    exp_utc = now_utc + timedelta(seconds=ttl_seconds)
     if not db.is_db_configured():
         with _LOCAL_MEM_LOCK_GUARD:
             existing = _LOCAL_MEM_LOCKS.get(lock_key)
-            if existing is not None and existing[0] == owner_id:
-                _LOCAL_MEM_LOCKS.pop(lock_key, None)
-        return
+            if existing is not None and existing[0] == owner_id and existing[1] > now_utc:
+                _LOCAL_MEM_LOCKS[lock_key] = (owner_id, exp_utc)
+                return {"renewed": True, "status": "LOCK_RENEWED", "lock_key": lock_key, "owner_id": owner_id}
+            return {"renewed": False, "status": "LOCK_HELD_BY_ANOTHER_WORKER", "lock_key": lock_key, "owner_id": owner_id}
     try:
         with db._acquire_connection(apply_rls=False) as conn:
             raw = getattr(conn, "_conn", conn)
             with raw.cursor() as cur:
                 cur.execute(
-                    "DELETE FROM worker_locks WHERE lock_key = %s AND owner_id = %s",
+                    """
+                    UPDATE worker_locks
+                    SET expires_at_utc = %s
+                    WHERE lock_key = %s AND owner_id = %s AND expires_at_utc > NOW()
+                    RETURNING owner_id
+                    """,
+                    (exp_utc, lock_key, owner_id),
+                )
+                row = cur.fetchone()
+            raw.commit()
+        if row is not None:
+            return {"renewed": True, "status": "LOCK_RENEWED", "lock_key": lock_key, "owner_id": owner_id}
+        return {"renewed": False, "status": "LOCK_HELD_BY_ANOTHER_WORKER", "lock_key": lock_key, "owner_id": owner_id}
+    except Exception as exc:
+        code, detail = _classify_db_lock_error(exc, default_code="LOCK_RENEWAL_FAILED")
+        _LOGGER.warning("worker_lock_renew_failed lock_key=%s owner_id=%s status=%s err=%s", lock_key, owner_id, code, detail)
+        return {"renewed": False, "status": code, "lock_key": lock_key, "owner_id": owner_id, "error": detail}
+
+
+def release_worker_lock(lock_key: str, owner_id: str) -> dict[str, Any]:
+    """Release a lock owned by owner_id without hiding release failures."""
+    if not db.is_db_configured():
+        with _LOCAL_MEM_LOCK_GUARD:
+            existing = _LOCAL_MEM_LOCKS.get(lock_key)
+            if existing is not None and existing[0] == owner_id:
+                _LOCAL_MEM_LOCKS.pop(lock_key, None)
+                return {"released": True, "status": "LOCK_RELEASED", "lock_key": lock_key, "owner_id": owner_id}
+        return {"released": False, "status": "NOT_OWNER_OR_EXPIRED", "lock_key": lock_key, "owner_id": owner_id}
+    try:
+        with db._acquire_connection(apply_rls=False) as conn:
+            raw = getattr(conn, "_conn", conn)
+            with raw.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM worker_locks WHERE lock_key = %s AND owner_id = %s RETURNING owner_id",
                     (lock_key, owner_id),
                 )
+                row = cur.fetchone()
             raw.commit()
-    except Exception:
-        pass
+        if row is not None:
+            return {"released": True, "status": "LOCK_RELEASED", "lock_key": lock_key, "owner_id": owner_id}
+        return {"released": False, "status": "NOT_OWNER_OR_EXPIRED", "lock_key": lock_key, "owner_id": owner_id}
+    except Exception as exc:
+        code, detail = _classify_db_lock_error(exc, default_code="LOCK_RELEASE_FAILED")
+        _LOGGER.warning("worker_lock_release_failed lock_key=%s owner_id=%s status=%s err=%s", lock_key, owner_id, code, detail)
+        return {"released": False, "status": code, "lock_key": lock_key, "owner_id": owner_id, "error": detail}
 
 
-def is_lock_owned_by(lock_key: str, owner_id: str) -> bool:
-    """Verify this execution still owns an unexpired lock before finalizing state."""
+def is_lock_owned_by_detailed(lock_key: str, owner_id: str) -> dict[str, Any]:
+    """Verify lock ownership with explicit DATABASE_UNAVAILABLE / LOCK_STATE_UNKNOWN reporting."""
     if not db.is_db_configured():
         now_utc = datetime.now(timezone.utc)
         with _LOCAL_MEM_LOCK_GUARD:
             existing = _LOCAL_MEM_LOCKS.get(lock_key)
-            return existing is not None and existing[0] == owner_id and existing[1] > now_utc
+            owned = existing is not None and existing[0] == owner_id and existing[1] > now_utc
+            return {"owned": owned, "status": "LOCK_OWNED" if owned else "LOCK_HELD_BY_ANOTHER_WORKER"}
     try:
         with db._acquire_connection(apply_rls=False) as conn:
             row = conn.fetch_one(
                 "SELECT owner_id FROM worker_locks WHERE lock_key = %s AND owner_id = %s AND expires_at_utc > NOW()",
                 (lock_key, owner_id),
             )
-            return row is not None
-    except Exception:
-        return False
+            owned = row is not None
+            return {"owned": owned, "status": "LOCK_OWNED" if owned else "LOCK_HELD_BY_ANOTHER_WORKER"}
+    except Exception as exc:
+        code, detail = _classify_db_lock_error(exc, default_code="LOCK_STATE_UNKNOWN")
+        return {"owned": False, "status": code, "error": detail}
+
+
+def is_lock_owned_by(lock_key: str, owner_id: str) -> bool:
+    """Verify this execution still owns an unexpired lock before finalizing state."""
+    return bool(is_lock_owned_by_detailed(lock_key, owner_id)["owned"])
 
 
 def record_worker_heartbeat(
@@ -416,6 +525,58 @@ def recover_missed_forecast_cycles(
     }
 
 
+def _fetch_ens_slice_with_retry(
+    *,
+    step_hours: int,
+    params: tuple[str, ...],
+    cycle_dt: datetime | None = None,
+    max_attempts: int = 2,
+    base_backoff_s: float = 1.5,
+) -> dict[str, Any]:
+    """Fetch one bounded ECMWF IFS ENS slice with exponential backoff + jitter without hiding partial members."""
+    from backend.ensemble_engine import ECMWF_IFS_ENS_EXPECTED_MEMBERS, fetch_ecmwf_ifs_ensemble_slice
+
+    last_err: str | None = None
+    for attempt in range(1, max(1, max_attempts) + 1):
+        try:
+            res = fetch_ecmwf_ifs_ensemble_slice(
+                step_hours=step_hours,
+                params=params,
+                archive_to_store=True,
+                persist_to_db=True,
+                cycle_dt=cycle_dt,
+            )
+            mc = int(res.get("member_count") or 0)
+            st = str(res.get("status") or "UNKNOWN").upper()
+            if st == "COMPLETED" and mc < ECMWF_IFS_ENS_EXPECTED_MEMBERS:
+                res = {**res, "status": "PARTIAL", "expected_members": ECMWF_IFS_ENS_EXPECTED_MEMBERS}
+            return res
+        except Exception as exc:
+            last_err = _redact_error_text(exc)
+            if attempt < max_attempts:
+                delay = base_backoff_s * (2 ** (attempt - 1)) + random.uniform(0.1, 0.6)
+                time.sleep(min(5.0, delay))
+                continue
+    return {"status": "FAILED", "step_hours": step_hours, "params": list(params), "error": last_err or "ENS slice failed"}
+
+
+def _latest_00z_ens_cycle_dt() -> datetime:
+    now_00z = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    if (datetime.now(timezone.utc) - now_00z).total_seconds() < 6 * 3600:
+        now_00z = now_00z - timedelta(days=1)
+    return now_00z
+
+
+def run_single_provider_task_ens_slice(provider_name: str) -> dict[str, Any] | None:
+    if provider_name == "ecmwf-ifs-ens-f024":
+        return _fetch_ens_slice_with_retry(step_hours=24, params=("2t", "tp"))
+    if provider_name == "ecmwf-ifs-ens-f003-tp":
+        return _fetch_ens_slice_with_retry(step_hours=3, params=("tp",), cycle_dt=_latest_00z_ens_cycle_dt())
+    if provider_name == "ecmwf-ifs-ens-f027-tp":
+        return _fetch_ens_slice_with_retry(step_hours=27, params=("tp",), cycle_dt=_latest_00z_ens_cycle_dt())
+    return None
+
+
 def run_single_provider_step(
     provider_name: str,
     *,
@@ -448,17 +609,26 @@ def run_single_provider_step(
                 per_station.append({"location_key": loc, "status": "FAILED", "error": str(exc)})
         ok_cnt = len(per_station) - failures
         return {"status": "COMPLETED" if failures == 0 else ("PARTIAL" if ok_cnt > 0 else "FAILED"), "stations": per_station, "failed_count": failures}
+    if provider_name in ("ecmwf-ifs-ens-f024", "ecmwf-ifs-ens-f003-tp", "ecmwf-ifs-ens-f027-tp"):
+        ens_slice = run_single_provider_task_ens_slice(provider_name)
+        assert ens_slice is not None
+        return ens_slice
     if provider_name == "ecmwf-ifs-ens":
-        from backend.ensemble_engine import fetch_ecmwf_ifs_ensemble_slice, verify_ens_24h_precipitation_cycles, verify_persisted_ensemble_cycles
+        from backend.ensemble_engine import verify_ens_24h_precipitation_cycles, verify_persisted_ensemble_cycles
 
-        ens_res = fetch_ecmwf_ifs_ensemble_slice(step_hours=24, params=("2t", "tp"), archive_to_store=True, persist_to_db=True)
-        now_00z = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-        if (datetime.now(timezone.utc) - now_00z).total_seconds() < 6 * 3600:
-            now_00z = now_00z - timedelta(days=1)
-        ens_tp_03 = fetch_ecmwf_ifs_ensemble_slice(step_hours=3, params=("tp",), archive_to_store=True, persist_to_db=True, cycle_dt=now_00z)
-        ens_tp_27 = fetch_ecmwf_ifs_ensemble_slice(step_hours=27, params=("tp",), archive_to_store=True, persist_to_db=True, cycle_dt=now_00z)
+        ens_res = _fetch_ens_slice_with_retry(step_hours=24, params=("2t", "tp"))
+        now_00z = _latest_00z_ens_cycle_dt()
+        ens_tp_03 = _fetch_ens_slice_with_retry(step_hours=3, params=("tp",), cycle_dt=now_00z)
+        ens_tp_27 = _fetch_ens_slice_with_retry(step_hours=27, params=("tp",), cycle_dt=now_00z)
+        slice_statuses = [str(s.get("status") or "FAILED").upper() for s in (ens_res, ens_tp_03, ens_tp_27)]
+        if all(s == "COMPLETED" for s in slice_statuses):
+            agg_status = "COMPLETED"
+        elif any(s in ("COMPLETED", "PARTIAL") for s in slice_statuses):
+            agg_status = "PARTIAL"
+        else:
+            agg_status = "FAILED"
         return {
-            "status": ens_res.get("status", "COMPLETED"),
+            "status": agg_status,
             "ens": ens_res,
             "ens_tp_03z": {"status": ens_tp_03.get("status"), "members": ens_tp_03.get("member_count")},
             "ens_tp_27z": {"status": ens_tp_27.get("status"), "members": ens_tp_27.get("member_count")},
@@ -483,12 +653,15 @@ def run_scheduled_cycle_tick(
     started_utc = datetime.now(timezone.utc)
     execution_id = f"{worker_id}-{started_utc.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
     effective_lock_key = lock_key or f"cycle-tick-{started_utc.strftime('%Y%m%d-%H')}"
-    if not acquire_worker_lock(effective_lock_key, execution_id, ttl_seconds=lock_ttl_seconds):
+    lock_res = acquire_worker_lock_detailed(effective_lock_key, execution_id, ttl_seconds=lock_ttl_seconds)
+    if not lock_res["acquired"]:
         return {
             "skipped": True,
-            "reason": "LOCK_HELD_BY_ANOTHER_WORKER",
+            "reason": lock_res["status"],
+            "lock_status": lock_res["status"],
             "lock_key": effective_lock_key,
             "execution_id": execution_id,
+            "error": lock_res.get("error"),
         }
 
     deadlines = {
@@ -604,45 +777,62 @@ def run_scheduled_cycle_tick(
         summary["forecast_verification"] = run_live_verification_snapshot()
 
         record_worker_heartbeat(worker_id=worker_id, status="RUNNING", current_job="ecmwf-ifs-ensemble", metadata={"execution_id": execution_id})
-        def _run_ens() -> dict[str, Any]:
-            from backend.ensemble_engine import (
-                fetch_ecmwf_ifs_ensemble_slice,
-                verify_ens_24h_precipitation_cycles,
-                verify_persisted_ensemble_cycles,
-            )
+        ens_budget = float(deadlines["ecmwf_ifs_ensemble"])
+        ens_f024 = _run_step(
+            "ecmwf-ifs-ens-f024",
+            lambda: _fetch_ens_slice_with_retry(step_hours=24, params=("2t", "tp")),
+            min(120.0, ens_budget),
+        )
+        ens_tp_03 = _run_step(
+            "ecmwf-ifs-ens-f003-tp",
+            lambda: _fetch_ens_slice_with_retry(step_hours=3, params=("tp",), cycle_dt=_latest_00z_ens_cycle_dt()),
+            min(90.0, ens_budget),
+        )
+        ens_tp_27 = _run_step(
+            "ecmwf-ifs-ens-f027-tp",
+            lambda: _fetch_ens_slice_with_retry(step_hours=27, params=("tp",), cycle_dt=_latest_00z_ens_cycle_dt()),
+            min(90.0, ens_budget),
+        )
+        slice_statuses = [str(s.get("status") or "FAILED").upper() for s in (ens_f024, ens_tp_03, ens_tp_27)]
+        if all(s == "COMPLETED" for s in slice_statuses):
+            ens_agg_status = "COMPLETED"
+        elif any(s in ("COMPLETED", "PARTIAL") for s in slice_statuses):
+            ens_agg_status = "PARTIAL"
+        elif any(s == "TIMED_OUT" for s in slice_statuses):
+            ens_agg_status = "TIMED_OUT"
+        else:
+            ens_agg_status = "FAILED"
 
-            ens_res = fetch_ecmwf_ifs_ensemble_slice(
-                step_hours=24, params=("2t", "tp"), archive_to_store=True, persist_to_db=True
-            )
-            # Also fetch 00z f003 & f027 tp slices for exact 03Z->03Z 24h ENS precipitation verification
-            now_00z = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-            if (datetime.now(timezone.utc) - now_00z).total_seconds() < 6 * 3600:
-                now_00z = now_00z - timedelta(days=1)
-            ens_tp_03 = fetch_ecmwf_ifs_ensemble_slice(
-                step_hours=3, params=("tp",), archive_to_store=True, persist_to_db=True, cycle_dt=now_00z
-            )
-            ens_tp_27 = fetch_ecmwf_ifs_ensemble_slice(
-                step_hours=27, params=("tp",), archive_to_store=True, persist_to_db=True, cycle_dt=now_00z
-            )
-            prob_res = verify_persisted_ensemble_cycles()
-            ens_tp_verif = verify_ens_24h_precipitation_cycles()
-            return {
-                "status": ens_res.get("status", "COMPLETED"),
-                "ens": ens_res,
+        if ens_agg_status in ("FAILED", "TIMED_OUT"):
+            summary["ecmwf_ifs_ensemble"] = {
+                "status": ens_agg_status,
+                "f024": ens_f024,
+                "ens_tp_03z": ens_tp_03,
+                "ens_tp_27z": ens_tp_27,
+            }
+            summary["probabilistic_verification"] = {"status": "SKIPPED_ENS_FAILED"}
+            _track("ecmwf-ifs-ens", {"status": ens_agg_status})
+        else:
+            from backend.ensemble_engine import verify_ens_24h_precipitation_cycles, verify_persisted_ensemble_cycles
+
+            try:
+                prob_res = verify_persisted_ensemble_cycles()
+            except Exception as exc:
+                prob_res = {"status": "FAILED", "error": _redact_error_text(exc)}
+            try:
+                ens_tp_verif = {k: v for k, v in verify_ens_24h_precipitation_cycles().items() if k != "matched_pairs"}
+            except Exception as exc:
+                ens_tp_verif = {"status": "FAILED", "error": _redact_error_text(exc)}
+            summary["ecmwf_ifs_ensemble"] = {
+                **ens_f024,
+                "status": ens_agg_status,
                 "ens_tp_03z": {"status": ens_tp_03.get("status"), "members": ens_tp_03.get("member_count")},
                 "ens_tp_27z": {"status": ens_tp_27.get("status"), "members": ens_tp_27.get("member_count")},
-                "prob": prob_res,
-                "ens_tp_verification": {k: v for k, v in ens_tp_verif.items() if k != "matched_pairs"},
+                "ens_tp_verification": ens_tp_verif,
             }
-
-        ens_wrap = _run_step("ecmwf-ifs-ens", _run_ens, deadlines["ecmwf_ifs_ensemble"])
-        if ens_wrap.get("status") in ("FAILED", "TIMED_OUT"):
-            summary["ecmwf_ifs_ensemble"] = ens_wrap
-            summary["probabilistic_verification"] = {"status": "SKIPPED_ENS_FAILED"}
-            _track("ecmwf-ifs-ens", ens_wrap)
-        else:
-            summary["ecmwf_ifs_ensemble"] = ens_wrap.get("ens", ens_wrap)
-            summary["probabilistic_verification"] = ens_wrap.get("prob", {})
+            summary["probabilistic_verification"] = prob_res
+            if ens_agg_status == "PARTIAL":
+                failed_providers.append("ecmwf-ifs-ens(partial)")
 
         if catchup_hours > 0:
             record_worker_heartbeat(worker_id=worker_id, status="RUNNING", current_job="missed-cycle-catchup", metadata={"execution_id": execution_id})
@@ -670,8 +860,11 @@ def run_scheduled_cycle_tick(
         )
         raise
     finally:
-        lock_still_owned = is_lock_owned_by(effective_lock_key, execution_id)
-        release_worker_lock(effective_lock_key, execution_id)
+        lock_check = is_lock_owned_by_detailed(effective_lock_key, execution_id)
+        lock_still_owned = bool(lock_check["owned"])
+        release_res = release_worker_lock(effective_lock_key, execution_id)
+        summary["lock_ownership_check"] = lock_check["status"]
+        summary["lock_release_status"] = release_res.get("status")
         if not interrupted:
             now_utc = datetime.now(timezone.utc)
             crit_ok = (
@@ -803,8 +996,22 @@ def probe_provider_health_summary() -> dict[str, Any]:
 
 def verify_object_store_integrity(sample_limit: int = 20, *, head_only: bool = False) -> dict[str, Any]:
     """Verify object-store artifacts exist, are non-empty, and have valid SHA-256 digests."""
-    store = get_runtime_object_store()
-    keys = store.list_keys()[:sample_limit]
+    try:
+        store = get_runtime_object_store()
+        keys = store.list_keys()[:sample_limit]
+    except Exception as exc:
+        msg = _redact_error_text(exc)
+        low = msg.lower()
+        st = "STORAGE_RATE_LIMITED" if ("slowdown" in low or "throttl" in low or "blocked" in low) else "STORAGE_UNAVAILABLE"
+        return {
+            "backend": "S3CompatibleObjectStore",
+            "checked_count": 0,
+            "verified_count": 0,
+            "total_bytes_verified": 0,
+            "corrupted_keys": [],
+            "status": st,
+            "error": msg,
+        }
     verified_count = 0
     corrupted_keys: list[str] = []
     total_bytes = 0
@@ -860,6 +1067,8 @@ def get_operational_health() -> dict[str, Any]:
     locks: list[dict[str, Any]] = []
     provider_jobs: list[dict[str, Any]] = []
     rev_count = 0
+    db_status = "NOT_CONFIGURED"
+    db_error: str | None = None
     if db.is_db_configured():
         try:
             with db._acquire_connection(apply_rls=False) as conn:
@@ -895,8 +1104,10 @@ def get_operational_health() -> dict[str, Any]:
                     obs_coverage = [dict(r) for r in cur.fetchall()]
                     cur.execute("SELECT count(*) AS cnt FROM observation_revisions")
                     rev_count = int(cur.fetchone()["cnt"])
-        except Exception:
-            pass
+            db_status = "CONNECTED"
+        except Exception as exc:
+            db_status, db_error = _classify_db_lock_error(exc, default_code="DATABASE_UNAVAILABLE")
+            _LOGGER.warning("operational_health_db_unavailable status=%s err=%s", db_status, db_error)
     storage_info = get_storage_durability_status()
     storage_int = verify_object_store_integrity(sample_limit=3, head_only=True)
     ecc_info = inspect_eccodes_runtime()
@@ -910,6 +1121,21 @@ def get_operational_health() -> dict[str, Any]:
     capability_matrix = {
         "readiness_summary": {
             "development_runtime_ready": True,
+            "database_status": db_status,
+            "database_error": db_error,
+            "storage_status": storage_int.get("status"),
+            "worker_status": "ACTIVE" if has_worker_hb else "WORKER_INACTIVE",
+            "observability_taxonomy": [
+                "DATABASE_UNAVAILABLE",
+                "STORAGE_UNAVAILABLE",
+                "STORAGE_RATE_LIMITED",
+                "WORKER_INACTIVE",
+                "LOCK_HELD_BY_ANOTHER_WORKER",
+                "LOCK_ACQUISITION_FAILED",
+                "EXTERNAL_PROVIDER_TIMEOUT",
+                "INSUFFICIENT_SCIENTIFIC_DATA",
+                "COMPLETED",
+            ],
             "native_linux_runtime_available": native_avail,
             "eccodes_available": native_avail,
             "eccodes_version": ecc_info.get("c_library_version") or "2.50.0",
