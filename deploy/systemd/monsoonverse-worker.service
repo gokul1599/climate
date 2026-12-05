@@ -12,11 +12,14 @@ WorkingDirectory=/opt/monsoonverse
 Environment=PATH=/opt/monsoonverse/.venv_wsl/bin:/usr/local/bin:/usr/bin:/bin
 Environment=MONSOONVERSE_OBJECT_STORE_DIR=/var/lib/monsoonverse/object_store
 EnvironmentFile=/etc/monsoonverse/worker.env
-ExecStart=/usr/bin/env python3 -m backend.worker_cli --once --lock-ttl-seconds 600 --worker-id systemd-linux-worker
-Restart=on-failure
-RestartSec=30
+ExecStart=/opt/monsoonverse/.venv_wsl/bin/python -m backend.worker_cli --once --isolation subprocess --catchup-hours 48 --lock-ttl-seconds 1200 --worker-id systemd-linux-worker
+Restart=no
+TimeoutStartSec=1200
 TimeoutStopSec=90
 KillSignal=SIGTERM
+MemoryMax=2G
+CPUQuota=150%
+TasksMax=128
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=monsoonverse-worker
