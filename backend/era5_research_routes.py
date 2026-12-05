@@ -1,6 +1,7 @@
 """Stage 2.2A Historical Climate Research (ERA5 & ERA5-Land) FastAPI Routes."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, Query
@@ -401,6 +402,9 @@ def export_climate_research(
     variable: str = Query(default="t2m"),
     fmt: str = Query(default="csv", pattern="^(csv|json)$"),
 ) -> Response:
+    safe_ds = re.sub(r"[^A-Za-z0-9_.-]", "_", dataset_id)
+    safe_loc = re.sub(r"[^A-Za-z0-9_.-]", "_", location_key)
+    safe_var = re.sub(r"[^A-Za-z0-9_.-]", "_", variable)
     rows = _fetch_annual_series_from_db(dataset_id, location_key, variable)
     anoms = compute_anomaly_series(rows, variable=variable, unit="degC" if variable in ("t2m", "tmax", "tmin") else "mm")
     if fmt == "json":
@@ -417,7 +421,7 @@ def export_climate_research(
         return Response(
             content=json.dumps(payload, indent=2),
             media_type="application/json",
-            headers={"Content-Disposition": f'attachment; filename="{dataset_id}_{location_key}_{variable}.json"'},
+            headers={"Content-Disposition": f'attachment; filename="{safe_ds}_{safe_loc}_{safe_var}.json"'},
         )
     lines = ["year,value,baseline_mean,anomaly,standardized_z,historical_percentile,dataset_id,location_key,variable"]
     for s in anoms.get("series", []):
@@ -427,7 +431,7 @@ def export_climate_research(
     return Response(
         content="\n".join(lines),
         media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{dataset_id}_{location_key}_{variable}.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="{safe_ds}_{safe_loc}_{safe_var}.csv"'},
     )
 
 

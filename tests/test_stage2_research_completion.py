@@ -298,3 +298,23 @@ def test_stage2_scientific_edge_cases_and_independent_references():
     )
     assert brier_res["brier_score"] == 0.0
     assert brier_res["brier_skill_score"] == 1.0
+
+    # 4. Rx5day must NOT bridge across missing days, and export filename must sanitize CRLF/quotes
+    gapped_daily = [
+        {"valid_date": "2020-05-01", "tp": 10.0},
+        {"valid_date": "2020-05-02", "tp": 10.0},
+        {"valid_date": "2020-05-03", "tp": None},
+        {"valid_date": "2020-05-04", "tp": 10.0},
+        {"valid_date": "2020-05-05", "tp": 10.0},
+        {"valid_date": "2020-05-06", "tp": 10.0},
+    ]
+    gapped_ext = compute_etccdi_extremes(gapped_daily)
+    assert "Rx5day" not in gapped_ext["indices"]
+
+    from backend.forecast_intelligence_routes import forecast_intelligence_comparison_export
+
+    exp_resp = forecast_intelligence_comparison_export(
+        location_key='bad"\r\ninj', variable="t2m", limit=5, fmt="csv"
+    )
+    assert "\r" not in exp_resp.headers["content-disposition"]
+    assert "\n" not in exp_resp.headers["content-disposition"]

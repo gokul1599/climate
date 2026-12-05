@@ -1,6 +1,7 @@
 """Stage 2.1 Forecast Intelligence FastAPI Routes."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, Query
@@ -121,6 +122,8 @@ def forecast_intelligence_comparison_export(
     limit: int = Query(default=40, ge=1, le=200),
     fmt: str = Query(default="csv", pattern="^(csv|json)$"),
 ) -> Response:
+    safe_loc = re.sub(r"[^A-Za-z0-9_.-]", "_", location_key)
+    safe_var = re.sub(r"[^A-Za-z0-9_.-]", "_", variable)
     payload = compare_models_at_valid_times(location_key=location_key, variable=variable, limit=limit)
     if fmt == "json":
         import json
@@ -128,7 +131,7 @@ def forecast_intelligence_comparison_export(
         return Response(
             content=json.dumps(payload, indent=2),
             media_type="application/json",
-            headers={"Content-Disposition": f'attachment; filename="comparison_{location_key}_{variable}.json"'},
+            headers={"Content-Disposition": f'attachment; filename="comparison_{safe_loc}_{safe_var}.json"'},
         )
     lines = ["location_key,valid_time_utc,variable,unit,gfs_value,ifs_value,disagreement_abs,compatible_comparison"]
     for c in payload.get("comparisons", []):
@@ -141,7 +144,7 @@ def forecast_intelligence_comparison_export(
     return Response(
         content="\n".join(lines),
         media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="comparison_{location_key}_{variable}.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="comparison_{safe_loc}_{safe_var}.csv"'},
     )
 
 

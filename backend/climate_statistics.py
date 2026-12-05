@@ -260,8 +260,18 @@ def compute_etccdi_extremes(daily_records: list[dict[str, Any]]) -> dict[str, An
         indices["TR20"] = {"value": sum(1 for v in tmin_vals if v >= 20.0), "unit": "days", "valid_days": len(tmin_vals)}
     if tp_vals:
         indices["Rx1day"] = {"value": round(max(tp_vals), 2), "unit": "mm", "valid_days": len(tp_vals)}
-        rx5 = max(sum(tp_vals[i : i + 5]) for i in range(max(1, len(tp_vals) - 4))) if len(tp_vals) >= 5 else sum(tp_vals)
-        indices["Rx5day"] = {"value": round(rx5, 2), "unit": "mm", "valid_days": len(tp_vals)}
+        # Rx5day requires 5 consecutive calendar days without missing gaps
+        rx5_windows: list[float] = []
+        for i in range(len(ordered) - 4):
+            win = ordered[i : i + 5]
+            if any(w.get("tp") is None for w in win):
+                continue
+            d0 = date.fromisoformat(str(win[0]["valid_date"])[:10])
+            d4 = date.fromisoformat(str(win[4]["valid_date"])[:10])
+            if (d4 - d0).days == 4:
+                rx5_windows.append(sum(float(w["tp"]) for w in win))
+        if rx5_windows:
+            indices["Rx5day"] = {"value": round(max(rx5_windows), 2), "unit": "mm", "valid_days": len(tp_vals)}
         indices["R10mm"] = {"value": sum(1 for v in tp_vals if v >= 10.0), "unit": "days", "valid_days": len(tp_vals)}
         indices["R20mm"] = {"value": sum(1 for v in tp_vals if v >= 20.0), "unit": "days", "valid_days": len(tp_vals)}
 

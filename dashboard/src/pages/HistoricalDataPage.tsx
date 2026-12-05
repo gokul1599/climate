@@ -86,6 +86,7 @@ export const HistoricalDataPage: React.FC = () => {
   const [cmip6Plan, setCmip6Plan] = useState<Record<string, unknown> | null>(null);
   const [cmip6Disc, setCmip6Disc] = useState<Record<string, unknown> | null>(null);
   const [s2Loading, setS2Loading] = useState<boolean>(false);
+  const [s2Error, setS2Error] = useState<string | null>(null);
 
   const [providerId, setProviderId] = useState<string>('nasa-power');
   const [locationKey, setLocationKey] = useState<string>('mumbai');
@@ -877,6 +878,7 @@ export const HistoricalDataPage: React.FC = () => {
               disabled={s2Loading}
               onClick={async () => {
                 setS2Loading(true);
+                setS2Error(null);
                 try {
                   const [tRes, eRes, pRes] = await Promise.all([
                     fetch(`/api/climate-research/trends?dataset_id=${encodeURIComponent(climDataset)}&location_key=${encodeURIComponent(climLocation)}&variable=${encodeURIComponent(anomVariable)}`).then((r) => (r.ok ? r.json() : null)),
@@ -886,6 +888,9 @@ export const HistoricalDataPage: React.FC = () => {
                   if (tRes) setTrendResult(tRes);
                   if (eRes) setExtremesResult(eRes);
                   if (pRes) setCmip6Plan(pRes);
+                  if (!tRes && !eRes && !pRes) setS2Error('Unable to load Stage 2 climate analytics from API.');
+                } catch (err) {
+                  setS2Error(err instanceof Error ? err.message : 'Request failed');
                 } finally {
                   setS2Loading(false);
                 }
@@ -918,6 +923,11 @@ export const HistoricalDataPage: React.FC = () => {
             </a>
           </div>
         </div>
+        {s2Error && (
+          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            {s2Error}
+          </div>
+        )}
         {(trendResult || extremesResult || cmip6Plan || cmip6Disc) && (
           <div className="grid gap-3 md:grid-cols-2 font-mono text-[11px] text-[#DCE4DF]">
             {trendResult && (

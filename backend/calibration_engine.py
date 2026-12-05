@@ -258,9 +258,11 @@ def evaluate_temporal_calibration(
         }
 
     split_idx = max(2, min(n - 2, int(n * train_fraction)))
+    # Avoid splitting inside identical valid_time_utc timestamps when distinct timestamps exist
+    while split_idx < n - 1 and str(ordered[split_idx]["valid_time_utc"]) == str(ordered[split_idx - 1]["valid_time_utc"]):
+        split_idx += 1
     train = ordered[:split_idx]
     test = ordered[split_idx:]
-    # Ensure strict temporal boundary (no test timestamp <= max train timestamp if distinct)
     train_end = str(train[-1]["valid_time_utc"])
     test_start = str(test[0]["valid_time_utc"])
 
@@ -284,7 +286,7 @@ def evaluate_temporal_calibration(
         "calibration_status": "EVALUATED_OFFLINE" if not sufficient else "CALIBRATED_VERIFIED",
         "calibration_version": f"stage2-{method}-v1",
         "method": method,
-        "leakage_free": test_start >= train_end,
+        "leakage_free": test_start > train_end,
         "train_period": {"start": str(train[0]["valid_time_utc"]), "end": train_end, "n": len(train)},
         "test_period": {"start": test_start, "end": str(test[-1]["valid_time_utc"]), "n": len(test)},
         "cycles_observed": len(cycles),

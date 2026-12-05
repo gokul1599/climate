@@ -58,10 +58,10 @@ def plan_cmip6(
 @router.get("/api/cmip6/projections")
 def get_cmip6_projections(
     variable_id: str = Query(default="tas"),
-    baseline_start: int = Query(default=1995),
-    baseline_end: int = Query(default=2014),
-    horizon_start: int = Query(default=2041),
-    horizon_end: int = Query(default=2060),
+    baseline_start: int = Query(default=1995, ge=1850, le=2100),
+    baseline_end: int = Query(default=2014, ge=1850, le=2100),
+    horizon_start: int = Query(default=2041, ge=1850, le=2100),
+    horizon_end: int = Query(default=2060, ge=1850, le=2100),
 ) -> dict[str, Any]:
     return compute_cmip6_multimodel_projections(
         [],
