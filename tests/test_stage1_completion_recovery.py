@@ -146,3 +146,51 @@ def test_ingestion_workflow_dependencies_schedule_and_secrets():
         "AWS_SECRET_ACCESS_KEY",
     ):
         assert f"secrets.{sec}" in wf
+
+
+def test_ghcn_conflict_archives_content_addressed_revision_and_parses(monkeypatch):
+    from datetime import date
+    from types import SimpleNamespace
+    from backend.providers import ghcn_observation_adapter as ghcn
+    from backend.storage import StorageError
+
+    csv_body = (
+        '"STATION","DATE","LATITUDE","LONGITUDE","ELEVATION","NAME","PRCP","PRCP_ATTRIBUTES","TMAX","TMAX_ATTRIBUTES"\n'
+        '"IN009010100","2026-11-27","12.967","77.583","921.0","BANGALORE, IN","    0","H,,2","  270","H,,2"\n'
+    ).encode("utf-8")
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_content(self, chunk_size=65536):
+            yield csv_body
+
+    monkeypatch.setattr(ghcn.requests, "get", lambda *a, **k: _FakeResp())
+    stored_keys: list[str] = []
+
+    class _FakeStore:
+        def put_bytes(self, key: str, data: bytes, content_type: str = "application/octet-stream"):
+            if key == "observations/ghcn/IN009010100_2026-10-21_2026-12-05.csv":
+                raise StorageError("OBJECT_CONFLICT", "Object already exists with different content or checksum")
+            stored_keys.append(key)
+            return SimpleNamespace(uri=f"s3://monsoonverse-artifacts/{key}")
+
+    monkeypatch.setattr(ghcn, "get_runtime_object_store", lambda: _FakeStore())
+    monkeypatch.setattr(ghcn.db, "is_db_configured", lambda: False)
+
+    res = ghcn.ingest_ghcn_station_observations(
+        location_key="bengaluru",
+        start_date=date(2026, 10, 21),
+        end_date=date(2026, 12, 5),
+    )
+    assert res["rows_parsed"] == 2
+    assert len(stored_keys) == 1
+    assert stored_keys[0].startswith("observations/ghcn/IN009010100_2026-10-21_2026-12-05_")
+    assert stored_keys[0].endswith(".csv")

@@ -495,7 +495,7 @@ def run_scheduled_cycle_tick(
         "noaa_gfs": 180.0,
         "ecmwf_ifs": 180.0,
         "ghcn_refresh": 45.0,
-        "awc_metar": 45.0,
+        "awc_metar": 90.0,
         "wmo_synop_24h_precip": 50.0,
         "ecmwf_ifs_ensemble": 180.0,
         **(provider_deadlines or {}),

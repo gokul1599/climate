@@ -19,6 +19,7 @@ import requests
 from backend import db
 from backend.contracts import QualityFlag, TemporalClass
 from backend.phase8_contracts import ObservationMaturityStatus, ObservationReportingInterval
+from backend.storage import StorageError
 from backend.weather_store import get_runtime_object_store
 
 # Verified WMO/GSN Indian stations from NOAA ghcnd-stations.txt
@@ -306,11 +307,23 @@ def ingest_ghcn_station_observations(
 
     sha256 = hashlib.sha256(raw_bytes).hexdigest()
     store = get_runtime_object_store()
-    obj_ref = store.put_bytes(
-        f"observations/ghcn/{sid}_{start_date.isoformat()}_{end_date.isoformat()}.csv",
-        raw_bytes,
-        content_type="text/csv",
-    )
+    base_key = f"observations/ghcn/{sid}_{start_date.isoformat()}_{end_date.isoformat()}.csv"
+    try:
+        obj_ref = store.put_bytes(
+            base_key,
+            raw_bytes,
+            content_type="text/csv",
+        )
+    except StorageError as exc:
+        if getattr(exc, "kind", None) != "OBJECT_CONFLICT":
+            raise
+        # Preserve the original immutable snapshot and archive updated NCEI rolling CSV under content hash
+        rev_key = f"observations/ghcn/{sid}_{start_date.isoformat()}_{end_date.isoformat()}_{sha256[:12]}.csv"
+        obj_ref = store.put_bytes(
+            rev_key,
+            raw_bytes,
+            content_type="text/csv",
+        )
     obj_uri = getattr(obj_ref, "uri", str(obj_ref))
     rows = parse_ghcn_daily_csv(
         raw_bytes.decode("utf-8", errors="replace"),
