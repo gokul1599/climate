@@ -103,19 +103,118 @@ def _cluster_bootstrap_mae_ci(
     }
 
 
+MODEL_METADATA_CATALOG: dict[str, dict[str, Any]] = {
+    "noaa-gfs-0p25": {
+        "model_name": "NOAA GFS 0.25°",
+        "provider_id": "noaa-gfs",
+        "resolution": "0.25 deg (~28 km)",
+        "cycles_utc": ["00z", "06z", "12z", "18z"],
+        "strengths": [
+            "4x daily global initialization with rapid NOMADS availability",
+            "Strong synoptic-scale pressure and monsoon trough placement",
+        ],
+        "limitations": [
+            "Coarser convective parameterization over steep Western Ghats orography",
+            "Deterministic single realization; does not quantify initial-condition spread",
+        ],
+    },
+    "ecmwf-ifs-0p25": {
+        "model_name": "ECMWF IFS Open Data 0.25°",
+        "provider_id": "ecmwf-open-data",
+        "resolution": "0.25 deg (~28 km open-data grid)",
+        "cycles_utc": ["00z", "12z"],
+        "strengths": [
+            "High-skill 4D-Var global data assimilation and tropical boundary-layer physics",
+            "Consistent 6-parameter India extraction (t2m, d2m, 10u, 10v, msl, tp)",
+        ],
+        "limitations": [
+            "2x daily primary cycles (00z/12z) in open-data stream",
+            "Deterministic single realization; requires ECMWF ENS for spread",
+        ],
+    },
+    "ecmwf-ifs-ens-0p25": {
+        "model_name": "ECMWF IFS Ensemble (enfo) 0.25°",
+        "provider_id": "ecmwf-open-data",
+        "resolution": "0.25 deg (50 perturbed members)",
+        "cycles_utc": ["00z", "12z"],
+        "strengths": [
+            "Quantifies initial-condition and stochastic physics uncertainty across 50 members",
+            "Supports threshold exceedance probabilities and prediction intervals",
+        ],
+        "limitations": [
+            "Raw ensemble frequencies are uncalibrated until >=30 cycles & >=120 pairs verify reliability",
+            "Large GRIB2 volume (~35 MB/slice) increases retrieval latency",
+        ],
+    },
+}
+
+_CANONICAL_UNITS: dict[str, str] = {
+    "t2m": "degC",
+    "d2m": "degC",
+    "tmax": "degC",
+    "tmin": "degC",
+    "tp": "mm",
+    "wind_speed": "m/s",
+    "msl": "hPa",
+}
+
+
+def normalize_forecast_unit(value: float | None, unit: str | None, variable: str) -> tuple[float | None, str]:
+    """Normalize forecast value into canonical MonsoonVerse units (degC, mm, m/s, hPa)."""
+    target_unit = _CANONICAL_UNITS.get(variable, (unit or "unknown").strip())
+    if value is None:
+        return None, target_unit
+    v = float(value)
+    u = (unit or target_unit).strip().lower()
+    if target_unit == "degC":
+        if u in ("k", "kelvin"):
+            return round(v - 273.15, 4), "degC"
+        if u in ("f", "degf"):
+            return round((v - 32.0) * 5.0 / 9.0, 4), "degC"
+        return round(v, 4), "degC"
+    if target_unit == "mm":
+        if u in ("m", "meter", "meters"):
+            return round(v * 1000.0, 4), "mm"
+        if u in ("kg/m2", "kg m-2", "kg m**-2", "mm"):
+            return round(v, 4), "mm"
+        return round(v, 4), "mm"
+    if target_unit == "m/s":
+        if u in ("km/h", "kmh", "kph"):
+            return round(v / 3.6, 4), "m/s"
+        if u in ("kt", "kts", "knots"):
+            return round(v * 0.514444, 4), "m/s"
+        return round(v, 4), "m/s"
+    if target_unit == "hPa":
+        if u in ("pa", "pascal"):
+            return round(v / 100.0, 4), "hPa"
+        return round(v, 4), "hPa"
+    return round(v, 4), target_unit
+
+
 def compare_models_at_valid_times(
     *,
     location_key: str = "bengaluru",
     variable: str = "t2m",
     limit: int = 40,
+    records: list[dict[str, Any]] | None = None,
+    ensemble_summaries: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Compare NOAA GFS and ECMWF IFS strictly at equivalent (location_key, valid_time_utc, variable).
 
-    Reports explicit pairwise disagreement and missing model coverage; never converts
-    deterministic disagreement into a calibrated probability.
+    Supports both live DB queries and offline/local-archive record lists, with canonical unit
+    normalization, signed & absolute disagreement, ensemble context, and model limitations.
     """
     rows: list[dict[str, Any]] = []
-    if db.is_db_configured():
+    ens_rows: list[dict[str, Any]] = []
+    if records is not None:
+        rows = [
+            dict(r)
+            for r in records
+            if str(r.get("variable")) == variable
+            and (location_key == "all" or str(r.get("location_key")) == location_key)
+        ]
+        ens_rows = list(ensemble_summaries or [])
+    elif db.is_db_configured():
         try:
             with db._acquire_connection(apply_rls=False) as conn:
                 where = ["variable = %s"]
@@ -143,6 +242,11 @@ def compare_models_at_valid_times(
         except Exception:
             rows = []
 
+    ens_by_slot: dict[tuple[str, str], dict[str, Any]] = {}
+    for er in ens_rows:
+        ekey = (str(er.get("location_key")), str(er.get("valid_time_utc")))
+        ens_by_slot[ekey] = er
+
     # Group by (location_key, valid_time_utc, accumulation_hours); keep latest init per model
     grouped: dict[tuple[str, str, int], dict[str, dict[str, Any]]] = defaultdict(dict)
     for r in rows:
@@ -150,7 +254,11 @@ def compare_models_at_valid_times(
         mid = str(r["model_id"])
         existing = grouped[key].get(mid)
         if existing is None or str(r["init_time_utc"]) > str(existing["init_time_utc"]):
-            grouped[key][mid] = r
+            norm_val, norm_unit = normalize_forecast_unit(r.get("value"), r.get("unit"), variable)
+            rec_copy = dict(r)
+            rec_copy["value"] = norm_val
+            rec_copy["unit"] = norm_unit
+            grouped[key][mid] = rec_copy
 
     expected_models = ["noaa-gfs-0p25", "ecmwf-ifs-0p25"]
     comparisons: list[dict[str, Any]] = []
@@ -159,29 +267,50 @@ def compare_models_at_valid_times(
         ifs = model_map.get("ecmwf-ifs-0p25")
         missing = [m for m in expected_models if m not in model_map]
         disagreement_abs = None
+        disagreement_signed = None
         if gfs and ifs and gfs.get("value") is not None and ifs.get("value") is not None:
-            disagreement_abs = round(abs(float(gfs["value"]) - float(ifs["value"])), 4)
+            diff = float(gfs["value"]) - float(ifs["value"])
+            disagreement_signed = round(diff, 4)
+            disagreement_abs = round(abs(diff), 4)
+        ens_ctx = ens_by_slot.get((loc, vtime))
         comparisons.append(
             {
                 "location_key": loc,
                 "valid_time_utc": vtime,
                 "variable": variable,
                 "accumulation_hours": acc,
-                "unit": (gfs or ifs or {}).get("unit", "unknown"),
+                "unit": (gfs or ifs or {}).get("unit", _CANONICAL_UNITS.get(variable, "unknown")),
                 "models": {
                     m: {
-                        "provider_id": rec["provider_id"],
-                        "run_id": rec["run_id"],
-                        "init_time_utc": rec["init_time_utc"],
-                        "lead_hours": rec["lead_hours"],
-                        "value": rec["value"],
-                        "grid_distance_km": rec["grid_distance_km"],
+                        "provider_id": rec.get("provider_id"),
+                        "run_id": rec.get("run_id"),
+                        "cycle_label": rec.get("cycle_label"),
+                        "init_time_utc": rec.get("init_time_utc"),
+                        "lead_hours": rec.get("lead_hours"),
+                        "value": rec.get("value"),
+                        "unit": rec.get("unit"),
+                        "grid_distance_km": rec.get("grid_distance_km"),
+                        "spatial_method": rec.get("spatial_method", "nearest_grid_point"),
                     }
                     for m, rec in model_map.items()
                 },
+                "ensemble_context": (
+                    {
+                        "model_id": "ecmwf-ifs-ens-0p25",
+                        "median": ens_ctx.get("p50", ens_ctx.get("median")),
+                        "p10": ens_ctx.get("p10"),
+                        "p90": ens_ctx.get("p90"),
+                        "spread": ens_ctx.get("spread"),
+                        "member_count_valid": ens_ctx.get("member_count_valid"),
+                    }
+                    if ens_ctx
+                    else None
+                ),
                 "disagreement_abs": disagreement_abs,
+                "disagreement_signed_gfs_minus_ifs": disagreement_signed,
                 "missing_models": missing,
                 "compatible_comparison": len(missing) == 0,
+                "alignment_method": "exact_valid_time_location_accumulation_match",
                 "note": (
                     "Deterministic inter-model disagreement is NOT a calibrated probability."
                     if len(missing) == 0
@@ -204,7 +333,9 @@ def compare_models_at_valid_times(
         "status": "AVAILABLE" if comparisons else "NO_FORECAST_DATA",
         "location_key": location_key,
         "variable": variable,
+        "canonical_unit": _CANONICAL_UNITS.get(variable, "unknown"),
         "expected_models": expected_models,
+        "model_metadata": MODEL_METADATA_CATALOG,
         "total_valid_slots": len(comparisons),
         "compatible_pair_slots": matched_count,
         "mean_intermodel_disagreement": mean_disagreement,

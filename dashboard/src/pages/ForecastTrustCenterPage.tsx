@@ -1030,6 +1030,29 @@ export const ForecastTrustCenterPage: React.FC<ForecastTrustCenterPageProps> = (
               </div>
             </div>
           )}
+          <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3 text-[11px]">
+            <span className="text-[#8BA89B]">Research Exports &amp; Skill API:</span>
+            <a
+              href={`/api/forecast-intelligence/comparison/export?location_key=${encodeURIComponent(selectedLocationKey || 'bengaluru')}&variable=${encodeURIComponent(variable === 'tp' ? 'tp' : 't2m')}&fmt=csv`}
+              className="rounded border border-white/15 bg-[#080B0A] px-2.5 py-1 text-emerald-300 hover:bg-white/5"
+            >
+              Export Comparison CSV
+            </a>
+            <a
+              href={`/api/forecast-intelligence/comparison/export?location_key=${encodeURIComponent(selectedLocationKey || 'bengaluru')}&variable=${encodeURIComponent(variable === 'tp' ? 'tp' : 't2m')}&fmt=json`}
+              className="rounded border border-white/15 bg-[#080B0A] px-2.5 py-1 text-emerald-300 hover:bg-white/5"
+            >
+              Export Comparison JSON
+            </a>
+            <a
+              href={`/api/forecast-intelligence/skill-report?location_key=${encodeURIComponent(selectedLocationKey || 'bengaluru')}&variable=${encodeURIComponent(variable === 'tp' ? 'tp' : 't2m')}`}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded border border-white/15 bg-[#080B0A] px-2.5 py-1 text-[#DCE4DF] hover:bg-white/5"
+            >
+              View Skill &amp; Uncertainty JSON
+            </a>
+          </div>
         </section>
       )}
     </div>

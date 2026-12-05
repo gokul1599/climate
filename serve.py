@@ -15,6 +15,7 @@ from backend.phase8_routes import register_phase8_routes
 from backend.phase9_routes import register_phase9_routes
 from backend.forecast_intelligence_routes import register_forecast_intelligence_routes
 from backend.era5_research_routes import register_era5_research_routes
+from backend.cmip6_routes import register_cmip6_routes
 
 register_weather_routes(app)
 register_monsoon_routes(app)
@@ -26,6 +27,7 @@ register_phase8_routes(app)
 register_phase9_routes(app)
 register_forecast_intelligence_routes(app)
 register_era5_research_routes(app)
+register_cmip6_routes(app)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="MonsoonVerse Inference Server")
