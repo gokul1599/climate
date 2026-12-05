@@ -122,3 +122,56 @@ def test_observability_distinguishes_storage_throttling_and_db_outage(monkeypatc
     assert rs["storage_status"] == "STORAGE_RATE_LIMITED"
     assert "DATABASE_UNAVAILABLE" in rs["observability_taxonomy"]
     assert "STORAGE_RATE_LIMITED" in rs["observability_taxonomy"]
+
+    # Individual object head() SlowDown must classify as STORAGE_RATE_LIMITED, NOT CORRUPT
+    class _PerObjectThrottledStore:
+        def list_keys(self):
+            return ["forecasts/noaa-gfs/20261205/00z/f027.grib2"]
+
+        def head(self, key: str):
+            raise RuntimeError("An error occurred (SlowDown): Requests for this account are currently blocked.")
+
+    monkeypatch.setattr(ws, "get_runtime_object_store", lambda: _PerObjectThrottledStore())
+    st_obj = ws.verify_object_store_integrity(sample_limit=3, head_only=True)
+    assert st_obj["status"] == "STORAGE_RATE_LIMITED"
+    assert st_obj["corrupted_keys"] == []
+
+
+def test_scheduled_tick_subprocess_ens_slicing_partial_isolation(monkeypatch):
+    from backend import ensemble_engine as ee
+
+    ws._LOCAL_MEM_LOCKS.clear()
+    monkeypatch.setattr(ws.db, "is_db_configured", lambda: False)
+    monkeypatch.setattr(ws, "record_worker_heartbeat", lambda **k: None)
+    monkeypatch.setattr(ws, "reconcile_observation_revisions", lambda: {"status": "COMPLETED"})
+    monkeypatch.setattr(ws, "run_live_verification_snapshot", lambda: {"status": "COMPLETED"})
+    monkeypatch.setattr(ws, "probe_provider_health_summary", lambda: {"status": "COMPLETED"})
+    monkeypatch.setattr(ee, "verify_persisted_ensemble_cycles", lambda: {"status": "COMPLETED"})
+    monkeypatch.setattr(ee, "verify_ens_24h_precipitation_cycles", lambda: {"verified_pairs": 0})
+
+    subproc_calls: list[str] = []
+
+    def _fake_subproc(provider_name: str, *, deadline_s: float, execution_id: str) -> dict[str, Any]:
+        subproc_calls.append(provider_name)
+        if provider_name == "ecmwf-ifs-ens-f027-tp":
+            return {"status": "TIMED_OUT", "provider": provider_name, "error": "exceeded 90.0s deadline"}
+        if provider_name == "ecmwf-ifs-ens-f024":
+            return {"status": "COMPLETED", "member_count": 50}
+        if provider_name == "ecmwf-ifs-ens-f003-tp":
+            return {"status": "COMPLETED", "member_count": 50}
+        if provider_name == "neon-object-storage":
+            return {"status": "VERIFIED", "checked_count": 1, "verified_count": 1}
+        return {"status": "COMPLETED"}
+
+    monkeypatch.setattr(ws, "_run_provider_subprocess", _fake_subproc)
+    res = ws.run_scheduled_cycle_tick(
+        worker_id="audit-worker",
+        ghcn_locations=["chennai"],
+        isolation_mode="subprocess",
+        catchup_hours=0,
+    )
+    assert "ecmwf-ifs-ens-f024" in subproc_calls
+    assert "ecmwf-ifs-ens-f003-tp" in subproc_calls
+    assert "ecmwf-ifs-ens-f027-tp" in subproc_calls
+    assert res["ecmwf_ifs_ensemble"]["status"] == "PARTIAL"
+    assert "ecmwf-ifs-ens(partial)" in res["failed_providers"]

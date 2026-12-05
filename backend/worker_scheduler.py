@@ -1034,6 +1034,8 @@ def verify_object_store_integrity(sample_limit: int = 20, *, head_only: bool = F
     verified_count = 0
     corrupted_keys: list[str] = []
     total_bytes = 0
+    storage_err_status: str | None = None
+    storage_err_msg: str | None = None
     for key in keys:
         try:
             ref = store.head(key)
@@ -1051,10 +1053,23 @@ def verify_object_store_integrity(sample_limit: int = 20, *, head_only: bool = F
                 else:
                     verified_count += 1
                     total_bytes += len(data)
-        except Exception:
+        except Exception as exc:
+            msg = _redact_error_text(exc)
+            low = msg.lower()
+            if "slowdown" in low or "throttl" in low or "blocked" in low:
+                storage_err_status = "STORAGE_RATE_LIMITED"
+                storage_err_msg = msg
+                break
+            if any(m in low for m in ("timeout", "timed out", "connection", "unreachable", "serviceunavailable")):
+                storage_err_status = "STORAGE_UNAVAILABLE"
+                storage_err_msg = msg
+                break
             corrupted_keys.append(key)
-    status = "EMPTY" if not keys else ("CORRUPT" if corrupted_keys else "VERIFIED")
-    return {
+    if storage_err_status is not None:
+        status = storage_err_status
+    else:
+        status = "EMPTY" if not keys else ("CORRUPT" if corrupted_keys else "VERIFIED")
+    out = {
         "backend": type(store).__name__,
         "checked_count": len(keys),
         "verified_count": verified_count,
@@ -1062,6 +1077,9 @@ def verify_object_store_integrity(sample_limit: int = 20, *, head_only: bool = F
         "corrupted_keys": corrupted_keys,
         "status": status,
     }
+    if storage_err_msg:
+        out["error"] = storage_err_msg
+    return out
 
 
 def get_storage_durability_status() -> dict[str, Any]:
