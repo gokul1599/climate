@@ -136,6 +136,7 @@ def test_ingestion_workflow_dependencies_schedule_and_secrets():
     assert "python -m backend.worker_cli --health" in wf
     assert wf.index("pip install -r requirements.txt eccodes") < wf.index("python -m backend.worker_cli --health")
     assert "set -euo pipefail" in wf
+    assert "NEON_APP_DATABASE_URL: ${{ secrets.DATABASE_URL }}" in wf
     for sec in (
         "DATABASE_URL",
         "MONSOONVERSE_S3_BUCKET",
