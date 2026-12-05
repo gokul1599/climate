@@ -64,6 +64,7 @@ def match_instant_synop_records(
 ) -> dict[str, Any]:
     """Match instantaneous forecast points (e.g. GFS/ECMWF t2m) with UTC_INSTANT_SYNOP METARs."""
     obs_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    duplicate_observations_detected = 0
     for ob in observation_rows:
         if ob.get("variable") != variable:
             continue
@@ -71,8 +72,18 @@ def match_instant_synop_records(
         if not hour_iso:
             continue
         loc_or_st = str(ob.get("location_key") or ob.get("station_id") or "")
-        if loc_or_st:
-            obs_by_key[(loc_or_st, hour_iso)] = ob
+        if not loc_or_st:
+            continue
+        obs_key = (loc_or_st, hour_iso)
+        if obs_key in obs_by_key:
+            duplicate_observations_detected += 1
+            prev = obs_by_key[obs_key]
+            # Prefer valid & higher maturity (FINALIZED > PROVISIONAL) deterministically
+            prev_rank = (1 if str(prev.get("quality_flag", "")).lower() == "valid" else 0, 1 if str(prev.get("maturity_status", "")).upper() == "FINALIZED" else 0)
+            cur_rank = (1 if str(ob.get("quality_flag", "")).lower() == "valid" else 0, 1 if str(ob.get("maturity_status", "")).upper() == "FINALIZED" else 0)
+            if cur_rank <= prev_rank:
+                continue
+        obs_by_key[obs_key] = ob
 
     seen_independent: set[tuple[str, str]] = set()
     candidate_pairs: list[dict[str, Any]] = []
@@ -242,6 +253,7 @@ def match_instant_synop_records(
     ver_res["excluded_counts"] = rejected_reasons
     ver_res["forecast_points_available"] = len(forecast_rows)
     ver_res["observation_points_available"] = len(observation_rows)
+    ver_res["duplicate_observations_detected"] = duplicate_observations_detected
     ver_res["primary_cycle_used"] = primary_cycle
     ver_res["matched_pairs"] = accepted_pairs
     ver_res["matched_pairs_sample"] = candidate_pairs[:25]
