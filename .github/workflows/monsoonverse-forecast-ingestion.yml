@@ -47,6 +47,7 @@ jobs:
         env:
           MONSOONVERSE_ENV: production
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          NEON_APP_DATABASE_URL: ${{ secrets.DATABASE_URL }}
           MONSOONVERSE_S3_BUCKET: ${{ secrets.MONSOONVERSE_S3_BUCKET }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.AWS_ENDPOINT_URL_S3 }}
           AWS_REGION: ${{ secrets.AWS_REGION }}
