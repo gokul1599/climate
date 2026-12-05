@@ -1,12 +1,19 @@
 """Stage 2.2A Historical Climate Research (ERA5 & ERA5-Land) FastAPI Routes."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from backend import db
+from backend.climate_statistics import (
+    compute_anomaly_series,
+    compute_climate_trends,
+    compute_etccdi_extremes,
+)
 from backend.era5_research import (
     ERA5_DATASETS,
     compute_climate_anomaly,
@@ -273,6 +280,158 @@ def post_compute_validated_anomaly(req: AnomalyComputeRequest) -> dict[str, Any]
         period_type=req.period_type,
         period_code=req.period_code,
         observed_value=req.observed_value,
+    )
+
+
+def _fetch_annual_series_from_db(dataset_id: str, location_key: str, variable: str) -> list[dict[str, Any]]:
+    if not db.is_db_configured():
+        return []
+    try:
+        with db._acquire_connection(apply_rls=False) as conn:
+            rows = conn.fetch_all(
+                """
+                SELECT EXTRACT(YEAR FROM valid_date)::int AS year,
+                       AVG(value)::float AS value
+                FROM historical_climate_series
+                WHERE provider_id = 'open-meteo'
+                  AND dataset_id = %s
+                  AND location_key = %s
+                  AND variable = %s
+                GROUP BY 1
+                ORDER BY 1
+                """,
+                (dataset_id, location_key, variable),
+            )
+            return [dict(r) for r in rows]
+    except Exception:
+        return []
+
+
+@router.get("/api/climate-research/trends")
+def get_climate_trends_endpoint(
+    dataset_id: str = Query(default="open-meteo-era5"),
+    location_key: str = Query(default="hyderabad"),
+    variable: str = Query(default="t2m"),
+) -> dict[str, Any]:
+    rows = _fetch_annual_series_from_db(dataset_id, location_key, variable)
+    unit = "degC" if variable in ("t2m", "tmax", "tmin") else "mm"
+    trend = compute_climate_trends(
+        [r["year"] for r in rows],
+        [r["value"] for r in rows],
+        variable=variable,
+        unit=unit,
+    )
+    return {
+        "dataset_id": dataset_id,
+        "location_key": location_key,
+        "attribution": OPEN_METEO_ATTRIBUTION,
+        "license_id": OPEN_METEO_LICENSE_ID,
+        "trend": trend,
+    }
+
+
+@router.get("/api/climate-research/extremes")
+def get_climate_extremes_endpoint(
+    dataset_id: str = Query(default="open-meteo-era5"),
+    location_key: str = Query(default="hyderabad"),
+    start_date: str = Query(default="2020-01-01"),
+    end_date: str = Query(default="2020-12-31"),
+) -> dict[str, Any]:
+    daily_map: dict[str, dict[str, Any]] = {}
+    if db.is_db_configured():
+        try:
+            with db._acquire_connection(apply_rls=False) as conn:
+                rows = conn.fetch_all(
+                    """
+                    SELECT valid_date::text AS valid_date, variable, value
+                    FROM historical_climate_series
+                    WHERE provider_id = 'open-meteo'
+                      AND dataset_id = %s
+                      AND location_key = %s
+                      AND variable IN ('tmax', 'tmin', 'tp')
+                      AND valid_date BETWEEN %s AND %s
+                    ORDER BY valid_date
+                    """,
+                    (dataset_id, location_key, start_date, end_date),
+                )
+                for r in rows:
+                    vd = str(r["valid_date"])[:10]
+                    daily_map.setdefault(vd, {"valid_date": vd})[str(r["variable"])] = r["value"]
+        except Exception:
+            daily_map = {}
+    res = compute_etccdi_extremes(list(daily_map.values()))
+    return {
+        "dataset_id": dataset_id,
+        "location_key": location_key,
+        "attribution": OPEN_METEO_ATTRIBUTION,
+        "extremes": res,
+    }
+
+
+@router.get("/api/climate-research/compare-era5-land")
+def compare_era5_vs_era5_land(
+    location_key: str = Query(default="hyderabad"),
+    variable: str = Query(default="t2m"),
+) -> dict[str, Any]:
+    era5_rows = {r["year"]: r["value"] for r in _fetch_annual_series_from_db("open-meteo-era5", location_key, variable)}
+    land_rows = {r["year"]: r["value"] for r in _fetch_annual_series_from_db("open-meteo-era5-land", location_key, variable)}
+    common_years = sorted(set(era5_rows) & set(land_rows))
+    pairs = [
+        {
+            "year": yr,
+            "era5_0p25": round(float(era5_rows[yr]), 3),
+            "era5_land_0p1": round(float(land_rows[yr]), 3),
+            "diff_land_minus_era5": round(float(land_rows[yr]) - float(era5_rows[yr]), 3),
+        }
+        for yr in common_years
+    ]
+    return {
+        "location_key": location_key,
+        "variable": variable,
+        "status": "AVAILABLE" if pairs else "NO_OVERLAPPING_REANALYSIS_DATA",
+        "overlap_years": len(pairs),
+        "comparison": pairs,
+        "note": "Reanalysis datasets represent gridded physical model-assimilated estimates, not direct station ground truth.",
+    }
+
+
+@router.get("/api/climate-research/export")
+def export_climate_research(
+    dataset_id: str = Query(default="open-meteo-era5"),
+    location_key: str = Query(default="hyderabad"),
+    variable: str = Query(default="t2m"),
+    fmt: str = Query(default="csv", pattern="^(csv|json)$"),
+) -> Response:
+    safe_ds = re.sub(r"[^A-Za-z0-9_.-]", "_", dataset_id)
+    safe_loc = re.sub(r"[^A-Za-z0-9_.-]", "_", location_key)
+    safe_var = re.sub(r"[^A-Za-z0-9_.-]", "_", variable)
+    rows = _fetch_annual_series_from_db(dataset_id, location_key, variable)
+    anoms = compute_anomaly_series(rows, variable=variable, unit="degC" if variable in ("t2m", "tmax", "tmin") else "mm")
+    if fmt == "json":
+        import json
+
+        payload = {
+            "dataset_id": dataset_id,
+            "location_key": location_key,
+            "variable": variable,
+            "attribution": OPEN_METEO_ATTRIBUTION,
+            "license_id": OPEN_METEO_LICENSE_ID,
+            "anomalies": anoms,
+        }
+        return Response(
+            content=json.dumps(payload, indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{safe_ds}_{safe_loc}_{safe_var}.json"'},
+        )
+    lines = ["year,value,baseline_mean,anomaly,standardized_z,historical_percentile,dataset_id,location_key,variable"]
+    for s in anoms.get("series", []):
+        lines.append(
+            f"{s['year']},{s['value']},{s['baseline_mean']},{s['anomaly']},{s.get('standardized_z','')},{s['historical_percentile']},{dataset_id},{location_key},{variable}"
+        )
+    return Response(
+        content="\n".join(lines),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{safe_ds}_{safe_loc}_{safe_var}.csv"'},
     )
 
 

@@ -81,6 +81,12 @@ export const HistoricalDataPage: React.FC = () => {
   const [anomObserved, setAnomObserved] = useState<string>('750');
   const [anomResult, setAnomResult] = useState<Record<string, unknown> | null>(null);
   const [anomLoading, setAnomLoading] = useState<boolean>(false);
+  const [trendResult, setTrendResult] = useState<Record<string, unknown> | null>(null);
+  const [extremesResult, setExtremesResult] = useState<Record<string, unknown> | null>(null);
+  const [cmip6Plan, setCmip6Plan] = useState<Record<string, unknown> | null>(null);
+  const [cmip6Disc, setCmip6Disc] = useState<Record<string, unknown> | null>(null);
+  const [s2Loading, setS2Loading] = useState<boolean>(false);
+  const [s2Error, setS2Error] = useState<string | null>(null);
 
   const [providerId, setProviderId] = useState<string>('nasa-power');
   const [locationKey, setLocationKey] = useState<string>('mumbai');
@@ -855,6 +861,105 @@ export const HistoricalDataPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <div className="mv-panel rounded-xl p-5 space-y-3" aria-label="Stage 2 Climate Trends, Extremes and CMIP6 Explorer">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-white">
+              Climate Trends (Theil-Sen / Mann-Kendall), ETCCDI Extremes &amp; CMIP6 SSP Explorer
+            </h2>
+            <p className="text-[11px] text-[#8BA89B]">
+              Non-parametric trend analysis with Hamed-Rao autocorrelation adjustment, WMO ETCCDI extremes, and ESGF CMIP6 SSP discovery.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs">
+            <button
+              type="button"
+              disabled={s2Loading}
+              onClick={async () => {
+                setS2Loading(true);
+                setS2Error(null);
+                try {
+                  const [tRes, eRes, pRes] = await Promise.all([
+                    fetch(`/api/climate-research/trends?dataset_id=${encodeURIComponent(climDataset)}&location_key=${encodeURIComponent(climLocation)}&variable=${encodeURIComponent(anomVariable)}`).then((r) => (r.ok ? r.json() : null)),
+                    fetch(`/api/climate-research/extremes?dataset_id=${encodeURIComponent(climDataset)}&location_key=${encodeURIComponent(climLocation)}`).then((r) => (r.ok ? r.json() : null)),
+                    fetch('/api/cmip6/plan').then((r) => (r.ok ? r.json() : null)),
+                  ]);
+                  if (tRes) setTrendResult(tRes);
+                  if (eRes) setExtremesResult(eRes);
+                  if (pRes) setCmip6Plan(pRes);
+                  if (!tRes && !eRes && !pRes) setS2Error('Unable to load Stage 2 climate analytics from API.');
+                } catch (err) {
+                  setS2Error(err instanceof Error ? err.message : 'Request failed');
+                } finally {
+                  setS2Loading(false);
+                }
+              }}
+              className="rounded bg-emerald-600/80 px-3 py-1.5 font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+            >
+              {s2Loading ? 'Running...' : 'Run Trends, Extremes & CMIP6 Plan'}
+            </button>
+            <button
+              type="button"
+              disabled={s2Loading}
+              onClick={async () => {
+                setS2Loading(true);
+                try {
+                  const dRes = await fetch('/api/cmip6/discover?limit=6').then((r) => (r.ok ? r.json() : null));
+                  if (dRes) setCmip6Disc(dRes);
+                } finally {
+                  setS2Loading(false);
+                }
+              }}
+              className="rounded border border-white/15 bg-[#080B0A] px-3 py-1.5 font-medium text-[#DCE4DF] hover:bg-white/5 disabled:opacity-50"
+            >
+              Discover ESGF CMIP6
+            </button>
+            <a
+              href={`/api/climate-research/export?dataset_id=${encodeURIComponent(climDataset)}&location_key=${encodeURIComponent(climLocation)}&variable=${encodeURIComponent(anomVariable)}&fmt=csv`}
+              className="rounded border border-white/15 bg-[#080B0A] px-3 py-1.5 font-medium text-emerald-300 hover:bg-white/5"
+            >
+              Export CSV
+            </a>
+          </div>
+        </div>
+        {s2Error && (
+          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            {s2Error}
+          </div>
+        )}
+        {(trendResult || extremesResult || cmip6Plan || cmip6Disc) && (
+          <div className="grid gap-3 md:grid-cols-2 font-mono text-[11px] text-[#DCE4DF]">
+            {trendResult && (
+              <div className="rounded-lg border border-white/10 bg-[#080B0A] p-3">
+                <div className="text-[#8BA89B] mb-1">Trend Summary ({climLocation} · {anomVariable})</div>
+                <div>Status: {String((trendResult.trend as Record<string, unknown> | undefined)?.status ?? '—')}</div>
+                <div>Theil-Sen / decade: {String((trendResult.trend as Record<string, unknown> | undefined)?.theil_sen_slope_per_decade ?? '—')}</div>
+              </div>
+            )}
+            {extremesResult && (
+              <div className="rounded-lg border border-white/10 bg-[#080B0A] p-3">
+                <div className="text-[#8BA89B] mb-1">ETCCDI Extremes ({climLocation})</div>
+                <div>Status: {String((extremesResult.extremes as Record<string, unknown> | undefined)?.status ?? '—')}</div>
+                <div>Days analyzed: {String((extremesResult.extremes as Record<string, unknown> | undefined)?.days_total ?? 0)}</div>
+              </div>
+            )}
+            {cmip6Plan && (
+              <div className="rounded-lg border border-white/10 bg-[#080B0A] p-3">
+                <div className="text-[#8BA89B] mb-1">CMIP6 India Subset Acquisition Plan</div>
+                <div>Series: {String(cmip6Plan.series_count ?? '—')} · Est. Regional Subset: {String(cmip6Plan.estimated_regional_subset_mb ?? '—')} MB</div>
+                <div>Global Unsubsetted: ~{String(cmip6Plan.estimated_unsubsetted_global_gb ?? '—')} GB</div>
+              </div>
+            )}
+            {cmip6Disc && (
+              <div className="rounded-lg border border-white/10 bg-[#080B0A] p-3">
+                <div className="text-[#8BA89B] mb-1">ESGF Live CMIP6 Discovery</div>
+                <div>Status: {String(cmip6Disc.status ?? '—')} · Matches: {String(cmip6Disc.num_found ?? 0)}</div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
