@@ -299,6 +299,73 @@ def compute_climate_anomaly(
     }
 
 
+def validate_era5_netcdf(
+    raw_bytes: bytes,
+    *,
+    dataset_id: str,
+    expected_variables: list[str],
+) -> dict[str, Any]:
+    """Validate downloaded ERA5 / ERA5-Land NetCDF bytes for readability, variables, and time axis."""
+    import xarray as xr
+
+    if not raw_bytes:
+        return {"valid": False, "status": "INVALID_NETCDF", "error": "Empty NetCDF payload"}
+    ds_meta = ERA5_DATASETS.get(dataset_id, {})
+    var_catalog = ds_meta.get("variables", {})
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".nc", delete=False) as tf:
+            tf.write(raw_bytes)
+            tmp_path = tf.name
+        try:
+            ds = xr.open_dataset(tmp_path, decode_times=True)
+        except Exception as exc:
+            return {"valid": False, "status": "INVALID_NETCDF", "error": f"Unreadable NetCDF: {exc}"}
+
+        with ds:
+            data_vars = set(ds.data_vars)
+            missing_vars: list[str] = []
+            for v in expected_variables:
+                cds_name = var_catalog.get(v, {}).get("cds_name")
+                if v not in data_vars and (not cds_name or cds_name not in data_vars):
+                    missing_vars.append(v)
+            if missing_vars:
+                return {
+                    "valid": False,
+                    "status": "MISSING_VARIABLE",
+                    "missing_variables": missing_vars,
+                    "available_variables": sorted(data_vars),
+                    "error": f"Missing expected ERA5 variables: {missing_vars}",
+                }
+            time_name = next((t for t in ("valid_time", "time") if t in ds.coords or t in ds.dims), None)
+            if not time_name:
+                return {"valid": False, "status": "INVALID_TIME_AXIS", "error": "Missing time/valid_time coordinate"}
+            time_vals = [str(t) for t in ds[time_name].values]
+            if not time_vals:
+                return {"valid": False, "status": "INVALID_TIME_AXIS", "error": "Empty time coordinate"}
+            dups = len(time_vals) - len(set(time_vals))
+            if dups > 0:
+                return {"valid": False, "status": "DUPLICATE_TIMESTAMPS", "duplicate_timestamps": dups}
+            if any(time_vals[i] < time_vals[i - 1] for i in range(1, len(time_vals))):
+                return {"valid": False, "status": "NON_MONOTONIC_TIME", "error": "ERA5 time coordinate is not monotonically increasing."}
+            lat_name = next((c for c in ("latitude", "lat") if c in ds.coords or c in ds.dims), None)
+            lon_name = next((c for c in ("longitude", "lon") if c in ds.coords or c in ds.dims), None)
+            if not lat_name or not lon_name:
+                return {"valid": False, "status": "MISSING_SPATIAL_COORDS", "error": "Missing latitude/longitude coordinates"}
+            return {
+                "valid": True,
+                "status": "VALID_NETCDF",
+                "time_steps": len(time_vals),
+                "variables_present": sorted(data_vars),
+            }
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
 def run_era5_pilot_ingest(
     *,
     dataset_id: str = "reanalysis-era5-single-levels",
@@ -338,10 +405,23 @@ def run_era5_pilot_ingest(
     ds_short = "era5" if dataset_id == "reanalysis-era5-single-levels" else "era5-land"
     obj_key = f"reanalysis/{ds_short}/{location_key}/{year}-{month}_{manifest['manifest_hash']}.nc"
 
-    if store.exists(obj_key):
+    try:
+        exists = store.exists(obj_key)
+    except Exception as exc:
+        msg = str(exc)
+        if "SlowDown" in msg or "throttl" in msg.lower() or "blocked" in msg.lower():
+            return {"job_id": job_id, "status": "STORAGE_RATE_LIMITED", "dataset_id": dataset_id, "error": msg}
+        return {"job_id": job_id, "status": "STORAGE_UNAVAILABLE", "dataset_id": dataset_id, "error": msg}
+
+    if exists:
         head_ref = store.head(obj_key)
         raw_bytes = store.get_bytes(obj_key)
         sha256 = hashlib.sha256(raw_bytes).hexdigest()
+        if head_ref.byte_size != len(raw_bytes) or (head_ref.sha256 and head_ref.sha256 != sha256):
+            return {"job_id": job_id, "status": "CORRUPT_ARCHIVE", "dataset_id": dataset_id, "error": "Byte size or SHA-256 mismatch on reuse"}
+        validation = validate_era5_netcdf(raw_bytes, dataset_id=dataset_id, expected_variables=req_vars)
+        if not validation.get("valid"):
+            return {"job_id": job_id, "status": validation["status"], "dataset_id": dataset_id, "validation": validation}
         reused = True
     else:
         reused = False
@@ -351,14 +431,27 @@ def run_era5_pilot_ingest(
             client = cdsapi.Client(timeout=60, retry_max=3)
             client.retrieve(dataset_id, manifest["request"], tmp_nc)
             raw_bytes = Path(tmp_nc).read_bytes()
+        except Exception as exc:
+            if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower() or "timed out" in str(exc).lower():
+                return {"job_id": job_id, "status": "EXTERNAL_TIMEOUT", "dataset_id": dataset_id, "error": str(exc)}
+            raise
         finally:
             try:
                 os.unlink(tmp_nc)
             except OSError:
                 pass
+        validation = validate_era5_netcdf(raw_bytes, dataset_id=dataset_id, expected_variables=req_vars)
+        if not validation.get("valid"):
+            return {"job_id": job_id, "status": validation["status"], "dataset_id": dataset_id, "validation": validation}
         sha256 = hashlib.sha256(raw_bytes).hexdigest()
-        ref = store.put_bytes(obj_key, raw_bytes, content_type="application/x-netcdf")
-        head_ref = store.head(ref.key)
+        try:
+            ref = store.put_bytes(obj_key, raw_bytes, content_type="application/x-netcdf")
+            head_ref = store.head(ref.key)
+        except Exception as exc:
+            msg = str(exc)
+            if "SlowDown" in msg or "throttl" in msg.lower() or "blocked" in msg.lower():
+                return {"job_id": job_id, "status": "STORAGE_RATE_LIMITED", "dataset_id": dataset_id, "error": msg}
+            return {"job_id": job_id, "status": "STORAGE_UNAVAILABLE", "dataset_id": dataset_id, "error": msg}
         if head_ref.byte_size != len(raw_bytes):
             raise RuntimeError(f"Neon S3 head size mismatch for {ref.key}")
 
@@ -371,5 +464,6 @@ def run_era5_pilot_ingest(
         "artifact_sha256": sha256,
         "byte_size": len(raw_bytes),
         "reused_archive": reused,
+        "validation": validation,
         "manifest": manifest,
     }

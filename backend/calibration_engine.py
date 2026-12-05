@@ -230,10 +230,25 @@ def evaluate_temporal_calibration(
 
     Requires valid_time_utc on each pair so future observations never leak into training.
     """
-    ordered = sorted(
+    raw_ordered = sorted(
         [p for p in pairs if p.get("forecast") is not None and p.get("observed") is not None and p.get("valid_time_utc")],
         key=lambda r: str(r["valid_time_utc"]),
     )
+    seen_pair_keys: set[tuple[str, str, str]] = set()
+    ordered: list[dict[str, Any]] = []
+    duplicate_pairs_removed = 0
+    for p in raw_ordered:
+        if p.get("init_time_utc") is not None or p.get("location_key") is not None:
+            pkey = (
+                str(p.get("init_time_utc") or ""),
+                str(p["valid_time_utc"]),
+                str(p.get("location_key") or p.get("station_id") or ""),
+            )
+            if pkey in seen_pair_keys:
+                duplicate_pairs_removed += 1
+                continue
+            seen_pair_keys.add(pkey)
+        ordered.append(p)
     cycles = {str(p.get("init_time_utc") or p.get("valid_time_utc")) for p in ordered}
     n = len(ordered)
     sufficient = len(cycles) >= MIN_CALIBRATION_CYCLES and n >= MIN_CALIBRATION_PAIRS
@@ -244,6 +259,7 @@ def evaluate_temporal_calibration(
             "reason": f"Requires >= {MIN_CALIBRATION_CYCLES} cycles and >= {MIN_CALIBRATION_PAIRS} pairs; observed {len(cycles)} cycles and {n} pairs.",
             "cycles_observed": len(cycles),
             "pairs_observed": n,
+            "duplicate_pairs_removed": duplicate_pairs_removed,
             "method": method,
             "leakage_free": True,
         }
@@ -291,6 +307,7 @@ def evaluate_temporal_calibration(
         "test_period": {"start": test_start, "end": str(test[-1]["valid_time_utc"]), "n": len(test)},
         "cycles_observed": len(cycles),
         "pairs_observed": n,
+        "duplicate_pairs_removed": duplicate_pairs_removed,
         "learned_params": learned_params,
         "raw_test_skill": raw_test_skill,
         "calibrated_test_skill": cal_test_skill,
