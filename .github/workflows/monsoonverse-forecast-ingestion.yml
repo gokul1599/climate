@@ -36,7 +36,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libeccodes-dev libeccodes-tools
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.6.0"
+          pip install -r requirements.txt eccodes
 
       - name: Verify worker health and ecCodes runtime
         run: python -m backend.worker_cli --health

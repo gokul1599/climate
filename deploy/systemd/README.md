@@ -6,18 +6,17 @@
    sudo mkdir -p /etc/monsoonverse /var/lib/monsoonverse/object_store
    sudo chown -R monsoonverse:monsoonverse /var/lib/monsoonverse
    ```
-2. Create secure environment file (`0600` permissions, owned by `monsoonverse:monsoonverse`), transferring `NEON_DATABASE_URL` from `.env` and the five Neon Object Storage variables (`AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `MONSOONVERSE_S3_BUCKET=monsoonverse-artifacts`) from `.env.neon-storage.local`:
+2. Create secure environment file (`0600` permissions, owned by `monsoonverse:monsoonverse`), setting `DATABASE_URL` (least-privileged `monsoonverse_app` role) and the five Neon Object Storage variables (`AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `MONSOONVERSE_S3_BUCKET=monsoonverse-artifacts`):
    ```bash
-   sudo cp .env /etc/monsoonverse/worker.env
-   # Append AWS_ENDPOINT_URL_S3, AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, MONSOONVERSE_S3_BUCKET
-   sudo chown monsoonverse:monsoonverse /etc/monsoonverse/worker.env
-   sudo chmod 600 /etc/monsoonverse/worker.env
+   sudo install -o monsoonverse -g monsoonverse -m 600 /dev/null /etc/monsoonverse/worker.env
+   # Populate DATABASE_URL, MONSOONVERSE_S3_BUCKET, AWS_ENDPOINT_URL_S3, AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
    ```
-3. Install & enable timer (only with owner authorization):
+3. Verify `journald` retention (`/etc/systemd/journald.conf` `SystemMaxUse=500M`) and `ecCodes` in the worker venv, then install & enable the timer (only with owner authorization):
    ```bash
    sudo cp deploy/systemd/monsoonverse-worker.service /etc/systemd/system/
    sudo cp deploy/systemd/monsoonverse-worker.timer /etc/systemd/system/
    sudo systemctl daemon-reload
    sudo systemctl enable --now monsoonverse-worker.timer
-   journalctl -u monsoonverse-worker.service -f
+   systemctl status monsoonverse-worker.timer
+   journalctl -u monsoonverse-worker.service -n 50 --no-pager
    ```
