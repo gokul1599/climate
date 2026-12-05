@@ -31,6 +31,8 @@ from backend.weather_store import get_runtime_object_store
 
 _LOCAL_MEM_LOCKS: dict[str, tuple[str, datetime]] = {}
 _LOCAL_MEM_LOCK_GUARD = threading.Lock()
+_LAST_LOCK_DETAIL: dict[int, dict[str, Any]] = {}
+_LAST_OWN_DETAIL: dict[int, dict[str, Any]] = {}
 _LOGGER = logging.getLogger(__name__)
 _SECRET_URI_RE = re.compile(r"(postgres(?:ql)?://)([^@\s]+)(@)", re.IGNORECASE)
 
@@ -120,7 +122,9 @@ def acquire_worker_lock_detailed(lock_key: str, owner_id: str, ttl_seconds: int 
 
 def acquire_worker_lock(lock_key: str, owner_id: str, ttl_seconds: int = 900) -> bool:
     """Boolean wrapper around acquire_worker_lock_detailed for existing callers."""
-    return bool(acquire_worker_lock_detailed(lock_key, owner_id, ttl_seconds=ttl_seconds)["acquired"])
+    res = acquire_worker_lock_detailed(lock_key, owner_id, ttl_seconds=ttl_seconds)
+    _LAST_LOCK_DETAIL[threading.get_ident()] = res
+    return bool(res["acquired"])
 
 
 def renew_worker_lock(lock_key: str, owner_id: str, ttl_seconds: int = 900) -> dict[str, Any]:
@@ -209,7 +213,9 @@ def is_lock_owned_by_detailed(lock_key: str, owner_id: str) -> dict[str, Any]:
 
 def is_lock_owned_by(lock_key: str, owner_id: str) -> bool:
     """Verify this execution still owns an unexpired lock before finalizing state."""
-    return bool(is_lock_owned_by_detailed(lock_key, owner_id)["owned"])
+    res = is_lock_owned_by_detailed(lock_key, owner_id)
+    _LAST_OWN_DETAIL[threading.get_ident()] = {**res, "lock_key": lock_key, "owner_id": owner_id}
+    return bool(res["owned"])
 
 
 def record_worker_heartbeat(
@@ -653,15 +659,23 @@ def run_scheduled_cycle_tick(
     started_utc = datetime.now(timezone.utc)
     execution_id = f"{worker_id}-{started_utc.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
     effective_lock_key = lock_key or f"cycle-tick-{started_utc.strftime('%Y%m%d-%H')}"
-    lock_res = acquire_worker_lock_detailed(effective_lock_key, execution_id, ttl_seconds=lock_ttl_seconds)
-    if not lock_res["acquired"]:
+    tid = threading.get_ident()
+    _LAST_LOCK_DETAIL.pop(tid, None)
+    if not acquire_worker_lock(effective_lock_key, execution_id, ttl_seconds=lock_ttl_seconds):
+        detail = _LAST_LOCK_DETAIL.pop(tid, None)
+        if isinstance(detail, dict) and detail.get("lock_key") == effective_lock_key and detail.get("owner_id") == execution_id:
+            status_code = str(detail.get("status") or "LOCK_HELD_BY_ANOTHER_WORKER")
+            err_msg = detail.get("error")
+        else:
+            status_code = "LOCK_HELD_BY_ANOTHER_WORKER"
+            err_msg = None
         return {
             "skipped": True,
-            "reason": lock_res["status"],
-            "lock_status": lock_res["status"],
+            "reason": status_code,
+            "lock_status": status_code,
             "lock_key": effective_lock_key,
             "execution_id": execution_id,
-            "error": lock_res.get("error"),
+            "error": err_msg,
         }
 
     deadlines = {
@@ -860,11 +874,16 @@ def run_scheduled_cycle_tick(
         )
         raise
     finally:
-        lock_check = is_lock_owned_by_detailed(effective_lock_key, execution_id)
-        lock_still_owned = bool(lock_check["owned"])
+        tid = threading.get_ident()
+        _LAST_OWN_DETAIL.pop(tid, None)
+        lock_still_owned = bool(is_lock_owned_by(effective_lock_key, execution_id))
+        own_detail = _LAST_OWN_DETAIL.pop(tid, None)
         release_res = release_worker_lock(effective_lock_key, execution_id)
-        summary["lock_ownership_check"] = lock_check["status"]
-        summary["lock_release_status"] = release_res.get("status")
+        if isinstance(own_detail, dict) and own_detail.get("lock_key") == effective_lock_key and own_detail.get("owner_id") == execution_id:
+            summary["lock_ownership_check"] = own_detail.get("status")
+        else:
+            summary["lock_ownership_check"] = "LOCK_OWNED" if lock_still_owned else "LOCK_HELD_BY_ANOTHER_WORKER"
+        summary["lock_release_status"] = release_res.get("status") if isinstance(release_res, dict) else "RELEASED"
         if not interrupted:
             now_utc = datetime.now(timezone.utc)
             crit_ok = (
